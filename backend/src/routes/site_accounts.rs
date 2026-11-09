@@ -115,9 +115,9 @@ async fn site_app(state: &AppState, id: u64) -> AppResult<App> {
 }
 
 async fn fetch(state: &AppState, app_id: u64, aid: u64) -> AppResult<SiteAccount> {
-    sqlx::query_as::<_, SiteAccount>(&format!(
+    sqlx::query_as::<_, SiteAccount>(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM site_accounts WHERE id = ? AND app_id = ?"
-    ))
+    )))
     .bind(aid)
     .bind(app_id)
     .fetch_optional(&state.db)
@@ -137,9 +137,9 @@ pub async fn list(
 ) -> AppResult<Json<serde_json::Value>> {
     user.require_admin()?;
     let app = site_app(&state, id).await?;
-    let rows = sqlx::query_as::<_, SiteAccount>(&format!(
+    let rows = sqlx::query_as::<_, SiteAccount>(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM site_accounts WHERE app_id = ? ORDER BY is_primary DESC, id"
-    ))
+    )))
     .bind(id)
     .fetch_all(&state.db)
     .await?;

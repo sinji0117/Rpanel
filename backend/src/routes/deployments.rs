@@ -99,9 +99,9 @@ pub async fn list_for_app(
 ) -> AppResult<Json<Vec<Deployment>>> {
     apps::fetch(&state, app_id).await?;
     let limit = p.limit.unwrap_or(30).clamp(1, 200);
-    let rows = sqlx::query_as::<_, Deployment>(&format!(
+    let rows = sqlx::query_as::<_, Deployment>(sqlx::AssertSqlSafe(format!(
         "SELECT {DEPLOY_COLUMNS} FROM deployments WHERE app_id = ? ORDER BY id DESC LIMIT ?"
-    ))
+    )))
     .bind(app_id)
     .bind(limit)
     .fetch_all(&state.db)
@@ -118,9 +118,9 @@ pub async fn get(
 }
 
 pub async fn detail(state: &AppState, id: u64) -> AppResult<DeploymentDetail> {
-    let d = sqlx::query_as::<_, Deployment>(&format!(
+    let d = sqlx::query_as::<_, Deployment>(sqlx::AssertSqlSafe(format!(
         "SELECT {DEPLOY_COLUMNS} FROM deployments WHERE id = ?"
-    ))
+    )))
     .bind(id)
     .fetch_optional(&state.db)
     .await?
@@ -333,9 +333,9 @@ pub async fn webhook(
     if !crate::auth::session::rate_limit(&state, &format!("hook:{ip}"), 30, 60).await? {
         return Err(AppError::TooManyRequests);
     }
-    let app = sqlx::query_as::<_, crate::models::App>(&format!(
+    let app = sqlx::query_as::<_, crate::models::App>(sqlx::AssertSqlSafe(format!(
         "SELECT {APP_COLUMNS} FROM apps WHERE slug = ?"
-    ))
+    )))
     .bind(&slug)
     .fetch_optional(&state.db)
     .await?

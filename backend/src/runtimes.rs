@@ -418,9 +418,9 @@ pub fn parse_version(s: &str) -> Option<String> {
 
 pub async fn list(state: &AppState) -> anyhow::Result<Vec<Runtime>> {
     ensure_seeded(state).await?;
-    Ok(sqlx::query_as::<_, Runtime>(&format!(
+    Ok(sqlx::query_as::<_, Runtime>(sqlx::AssertSqlSafe(format!(
         "SELECT {RUNTIME_COLUMNS} FROM runtimes ORDER BY lang, is_system DESC, version"
-    ))
+    )))
     .fetch_all(&state.db)
     .await?)
 }
@@ -444,18 +444,18 @@ pub async fn resolve_lang(
     ensure_seeded(state).await?;
     let row: Option<Runtime> = match chosen {
         Some(v) => {
-            sqlx::query_as(&format!(
+            sqlx::query_as(sqlx::AssertSqlSafe(format!(
                 "SELECT {RUNTIME_COLUMNS} FROM runtimes WHERE lang = ? AND version = ?"
-            ))
+            )))
             .bind(lang.as_str())
             .bind(v)
             .fetch_optional(&state.db)
             .await?
         }
         None => {
-            sqlx::query_as(&format!(
+            sqlx::query_as(sqlx::AssertSqlSafe(format!(
                 "SELECT {RUNTIME_COLUMNS} FROM runtimes WHERE lang = ? AND is_default = 1"
-            ))
+            )))
             .bind(lang.as_str())
             .fetch_optional(&state.db)
             .await?

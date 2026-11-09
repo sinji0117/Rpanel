@@ -46,9 +46,9 @@ const COLS: &str = "id, app_id, name, username, password, env_key, created_at";
 const USER_COLS: &str = "id, database_id, username, password, role, created_at";
 
 pub async fn list_for_app(state: &AppState, app_id: u64) -> AppResult<Vec<MongoDb>> {
-    Ok(sqlx::query_as::<_, MongoDb>(&format!(
+    Ok(sqlx::query_as::<_, MongoDb>(sqlx::AssertSqlSafe(format!(
         "SELECT {COLS} FROM mongo_databases WHERE app_id = ? ORDER BY id"
-    ))
+    )))
     .bind(app_id)
     .fetch_all(&state.db)
     .await?)
@@ -59,17 +59,19 @@ pub fn url(state: &AppState, d: &MongoDb) -> String {
 }
 
 async fn fetch(state: &AppState, id: u64) -> AppResult<MongoDb> {
-    sqlx::query_as::<_, MongoDb>(&format!("SELECT {COLS} FROM mongo_databases WHERE id = ?"))
-        .bind(id)
-        .fetch_optional(&state.db)
-        .await?
-        .ok_or(AppError::NotFound)
+    sqlx::query_as::<_, MongoDb>(sqlx::AssertSqlSafe(format!(
+        "SELECT {COLS} FROM mongo_databases WHERE id = ?"
+    )))
+    .bind(id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(AppError::NotFound)
 }
 
 async fn users_of(state: &AppState, id: u64) -> AppResult<Vec<MongoUser>> {
-    Ok(sqlx::query_as::<_, MongoUser>(&format!(
+    Ok(sqlx::query_as::<_, MongoUser>(sqlx::AssertSqlSafe(format!(
         "SELECT {USER_COLS} FROM mongo_users WHERE database_id = ? ORDER BY id"
-    ))
+    )))
     .bind(id)
     .fetch_all(&state.db)
     .await?)
@@ -95,10 +97,11 @@ async fn username_taken(state: &AppState, name: &str) -> AppResult<bool> {
 pub async fn list(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Value>> {
     user.require_full_admin()?;
     let info = mongo::server_info(&state).await;
-    let dbs =
-        sqlx::query_as::<_, MongoDb>(&format!("SELECT {COLS} FROM mongo_databases ORDER BY name"))
-            .fetch_all(&state.db)
-            .await?;
+    let dbs = sqlx::query_as::<_, MongoDb>(sqlx::AssertSqlSafe(format!(
+        "SELECT {COLS} FROM mongo_databases ORDER BY name"
+    )))
+    .fetch_all(&state.db)
+    .await?;
     let mut out = Vec::new();
     for d in &dbs {
         let users: Vec<Value> = users_of(&state, d.id)
@@ -358,9 +361,9 @@ pub async fn user_create(
 }
 
 async fn fetch_user(state: &AppState, id: u64, uid: u64) -> AppResult<MongoUser> {
-    sqlx::query_as::<_, MongoUser>(&format!(
+    sqlx::query_as::<_, MongoUser>(sqlx::AssertSqlSafe(format!(
         "SELECT {USER_COLS} FROM mongo_users WHERE id = ? AND database_id = ?"
-    ))
+    )))
     .bind(uid)
     .bind(id)
     .fetch_optional(&state.db)

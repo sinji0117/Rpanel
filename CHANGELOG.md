@@ -2,6 +2,15 @@
 
 버전 번호는 [Semantic Versioning](https://semver.org/lang/ko/)을 따릅니다. 업데이트는 서버에서 `sudo rpanel-update`.
 
+## v0.18.2 — 2026-11-10
+
+**보안: `rsa` 취약점(RUSTSEC-2023-0071 · Marvin Attack) 의존성 제거**
+
+- DB 라이브러리 sqlx 를 0.8 → 0.9 로 올렸습니다. 0.9 에서는 `rsa` 가 선택 기능(`mysql-rsa`)으로 분리되어, 켜지 않으면 빌드에 들어가지 않습니다. `Cargo.lock` 에 `rsa` 가 더 이상 없습니다.
+- RSA 는 TLS 없는 MySQL 접속에서 `caching_sha2_password` 인증일 때만 쓰입니다. Rpanel 은 같은 서버의 MariaDB 에만 접속하고 MariaDB 에는 이 인증 방식이 없으므로 동작은 그대로입니다.
+- `backend/.cargo/audit.toml` 의 RUSTSEC-2023-0071 무시 항목을 지웠습니다.
+- sqlx 0.9 는 동적으로 만든 SQL 을 `sqlx::AssertSqlSafe(...)` 로 감싸야 합니다. 기존 동적 쿼리 59곳(컬럼 목록 · 이스케이프한 식별자 · 바인딩 자리표시자 조합, DB 웹 관리의 SQL 실행 창)을 감쌌습니다. 쿼리 내용은 바뀌지 않았습니다.
+
 ## v0.18.1 — 2026-11-07
 
 **고침: 첫 배포가 `디렉토리 생성 실패: /var/lib/rpanel/apps/<앱>/releases: Permission denied` 로 멈춤**

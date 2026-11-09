@@ -27,12 +27,12 @@ pub const RUN_USER: &str = "rpanel-app";
 pub const KEEP_RELEASES: usize = 3;
 
 pub async fn load_app(state: &AppState, app_id: u64) -> anyhow::Result<App> {
-    Ok(
-        sqlx::query_as::<_, App>(&format!("SELECT {APP_COLUMNS} FROM apps WHERE id = ?"))
-            .bind(app_id)
-            .fetch_one(&state.db)
-            .await?,
-    )
+    Ok(sqlx::query_as::<_, App>(sqlx::AssertSqlSafe(format!(
+        "SELECT {APP_COLUMNS} FROM apps WHERE id = ?"
+    )))
+    .bind(app_id)
+    .fetch_one(&state.db)
+    .await?)
 }
 
 pub async fn load_env(state: &AppState, app_id: u64) -> anyhow::Result<Vec<EnvVar>> {

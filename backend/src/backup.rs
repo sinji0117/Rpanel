@@ -346,9 +346,9 @@ async fn launch(
 /// 예약 하나가 만든 백업을 대상(앱·DB·종류)별로 최근 keep 개만 남기고 삭제
 pub async fn prune_job(state: &AppState, job_id: u64, keep: u32) -> AppResult<()> {
     let keep = keep.max(1) as usize;
-    let rows = sqlx::query_as::<_, Backup>(&format!(
+    let rows = sqlx::query_as::<_, Backup>(sqlx::AssertSqlSafe(format!(
         "SELECT {BACKUP_COLUMNS} FROM backups WHERE job_id = ? AND status <> 'running' ORDER BY id DESC"
-    ))
+    )))
     .bind(job_id)
     .fetch_all(&state.db)
     .await?;
@@ -480,19 +480,20 @@ pub async fn run_job(state: &AppState, job: &BackupJob, trigger: &str) -> AppRes
     match job.target.as_str() {
         "app" => {
             let id = job.app_id.ok_or(AppError::NotFound)?;
-            let app =
-                sqlx::query_as::<_, App>(&format!("SELECT {APP_COLUMNS} FROM apps WHERE id = ?"))
-                    .bind(id)
-                    .fetch_optional(&state.db)
-                    .await?
-                    .ok_or(AppError::NotFound)?;
+            let app = sqlx::query_as::<_, App>(sqlx::AssertSqlSafe(format!(
+                "SELECT {APP_COLUMNS} FROM apps WHERE id = ?"
+            )))
+            .bind(id)
+            .fetch_optional(&state.db)
+            .await?
+            .ok_or(AppError::NotFound)?;
             Ok(start_app(state, &app, trigger, jr).await?.len())
         }
         "database" => {
             let id = job.database_id.ok_or(AppError::NotFound)?;
-            let db = sqlx::query_as::<_, AppDatabase>(&format!(
+            let db = sqlx::query_as::<_, AppDatabase>(sqlx::AssertSqlSafe(format!(
                 "SELECT {DB_COLUMNS} FROM app_databases WHERE id = ?"
-            ))
+            )))
             .bind(id)
             .fetch_optional(&state.db)
             .await?
@@ -502,10 +503,11 @@ pub async fn run_job(state: &AppState, job: &BackupJob, trigger: &str) -> AppRes
         _ => {
             // 전체: 모든 앱 + 앱에 연결하지 않은 데이터베이스
             let mut n = 0;
-            let apps =
-                sqlx::query_as::<_, App>(&format!("SELECT {APP_COLUMNS} FROM apps ORDER BY id"))
-                    .fetch_all(&state.db)
-                    .await?;
+            let apps = sqlx::query_as::<_, App>(sqlx::AssertSqlSafe(format!(
+                "SELECT {APP_COLUMNS} FROM apps ORDER BY id"
+            )))
+            .fetch_all(&state.db)
+            .await?;
             for app in apps {
                 match start_app(state, &app, trigger, jr).await {
                     Ok(ids) => n += ids.len(),
@@ -513,9 +515,9 @@ pub async fn run_job(state: &AppState, job: &BackupJob, trigger: &str) -> AppRes
                     Err(e) => tracing::warn!(app = %app.slug, error = %e, "backup skipped"),
                 }
             }
-            let dbs = sqlx::query_as::<_, AppDatabase>(&format!(
+            let dbs = sqlx::query_as::<_, AppDatabase>(sqlx::AssertSqlSafe(format!(
                 "SELECT {DB_COLUMNS} FROM app_databases WHERE app_id IS NULL ORDER BY id"
-            ))
+            )))
             .fetch_all(&state.db)
             .await?;
             for db in dbs {
@@ -556,9 +558,9 @@ pub fn spawn_scheduler(state: AppState) {
 }
 
 async fn scheduler_tick(state: &AppState) -> AppResult<()> {
-    let jobs = sqlx::query_as::<_, BackupJob>(&format!(
+    let jobs = sqlx::query_as::<_, BackupJob>(sqlx::AssertSqlSafe(format!(
         "SELECT {BACKUP_JOB_COLUMNS} FROM backup_jobs WHERE enabled = 1"
-    ))
+    )))
     .fetch_all(&state.db)
     .await?;
     let now = Local::now();

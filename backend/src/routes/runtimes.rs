@@ -21,9 +21,9 @@ use crate::{
 };
 
 async fn fetch(state: &AppState, id: u64) -> AppResult<Runtime> {
-    sqlx::query_as::<_, Runtime>(&format!(
+    sqlx::query_as::<_, Runtime>(sqlx::AssertSqlSafe(format!(
         "SELECT {RUNTIME_COLUMNS} FROM runtimes WHERE id = ?"
-    ))
+    )))
     .bind(id)
     .fetch_optional(&state.db)
     .await?
@@ -32,10 +32,12 @@ async fn fetch(state: &AppState, id: u64) -> AppResult<Runtime> {
 
 /// 언어·버전별로 그 버전을 쓰는 앱 수 (기본 버전을 쓰는 앱은 기본 버전에 포함)
 async fn usage(state: &AppState, rows: &[Runtime]) -> AppResult<BTreeMap<String, u32>> {
-    let apps =
-        sqlx::query_as::<_, App>(&format!("SELECT {} FROM apps", crate::models::APP_COLUMNS))
-            .fetch_all(&state.db)
-            .await?;
+    let apps = sqlx::query_as::<_, App>(sqlx::AssertSqlSafe(format!(
+        "SELECT {} FROM apps",
+        crate::models::APP_COLUMNS
+    )))
+    .fetch_all(&state.db)
+    .await?;
     let mut out = BTreeMap::new();
     for a in &apps {
         let Some(lang) = runtimes::lang_for(a) else {
@@ -93,9 +95,9 @@ pub async fn install(
     runtimes::validate(lang, &version).map_err(AppError::BadRequest)?;
     runtimes::ensure_seeded(&state).await?;
 
-    let existing: Option<Runtime> = sqlx::query_as(&format!(
+    let existing: Option<Runtime> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {RUNTIME_COLUMNS} FROM runtimes WHERE lang = ? AND version = ?"
-    ))
+    )))
     .bind(lang.as_str())
     .bind(&version)
     .fetch_optional(&state.db)

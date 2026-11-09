@@ -73,7 +73,7 @@ pub async fn list(
         sql.push_str(" AND b.job_id = ?");
     }
     sql.push_str(" ORDER BY b.id DESC LIMIT ?");
-    let mut query = sqlx::query_as::<_, BackupView>(&sql);
+    let mut query = sqlx::query_as::<_, BackupView>(sqlx::AssertSqlSafe(&*sql));
     for v in [q.app_id, q.database_id, q.job_id].into_iter().flatten() {
         query = query.bind(v);
     }
@@ -96,9 +96,9 @@ pub async fn create(
 }
 
 pub async fn fetch_database(state: &AppState, id: u64) -> AppResult<AppDatabase> {
-    sqlx::query_as::<_, AppDatabase>(&format!(
+    sqlx::query_as::<_, AppDatabase>(sqlx::AssertSqlSafe(format!(
         "SELECT {DB_COLUMNS} FROM app_databases WHERE id = ?"
-    ))
+    )))
     .bind(id)
     .fetch_optional(&state.db)
     .await?
@@ -120,9 +120,9 @@ pub async fn create_for_database(
 }
 
 async fn fetch(state: &AppState, id: u64) -> AppResult<Backup> {
-    sqlx::query_as::<_, Backup>(&format!(
+    sqlx::query_as::<_, Backup>(sqlx::AssertSqlSafe(format!(
         "SELECT {BACKUP_COLUMNS} FROM backups WHERE id = ?"
-    ))
+    )))
     .bind(id)
     .fetch_optional(&state.db)
     .await?
@@ -327,9 +327,9 @@ async fn job_view(state: &AppState, job: BackupJob) -> AppResult<JobView> {
 }
 
 async fn fetch_job(state: &AppState, id: u64) -> AppResult<BackupJob> {
-    sqlx::query_as::<_, BackupJob>(&format!(
+    sqlx::query_as::<_, BackupJob>(sqlx::AssertSqlSafe(format!(
         "SELECT {BACKUP_JOB_COLUMNS} FROM backup_jobs WHERE id = ?"
-    ))
+    )))
     .bind(id)
     .fetch_optional(&state.db)
     .await?
@@ -350,20 +350,20 @@ pub async fn list_jobs(
     user.require_admin()?;
     let jobs = match q.app_id {
         Some(id) => {
-            sqlx::query_as::<_, BackupJob>(&format!(
+            sqlx::query_as::<_, BackupJob>(sqlx::AssertSqlSafe(format!(
                 "SELECT {BACKUP_JOB_COLUMNS} FROM backup_jobs \
                  WHERE app_id = ? OR target = 'all' \
                     OR database_id IN (SELECT id FROM app_databases WHERE app_id = ?) ORDER BY id"
-            ))
+            )))
             .bind(id)
             .bind(id)
             .fetch_all(&state.db)
             .await?
         }
         None => {
-            sqlx::query_as::<_, BackupJob>(&format!(
+            sqlx::query_as::<_, BackupJob>(sqlx::AssertSqlSafe(format!(
                 "SELECT {BACKUP_JOB_COLUMNS} FROM backup_jobs ORDER BY id"
-            ))
+            )))
             .fetch_all(&state.db)
             .await?
         }
@@ -548,9 +548,9 @@ pub async fn delete_job(
     let job = fetch_job(&state, id).await?;
     let mut removed = 0;
     if body.map(|b| b.delete_files).unwrap_or(false) {
-        let rows = sqlx::query_as::<_, Backup>(&format!(
+        let rows = sqlx::query_as::<_, Backup>(sqlx::AssertSqlSafe(format!(
             "SELECT {BACKUP_COLUMNS} FROM backups WHERE job_id = ? AND status <> 'running'"
-        ))
+        )))
         .bind(id)
         .fetch_all(&state.db)
         .await?;

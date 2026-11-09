@@ -473,10 +473,10 @@ async fn cert_days(state: &AppState, apps: &[App]) -> Vec<(String, i64)> {
 
 /// 인증서가 있는 모든 사이트의 남은 날 (알림용)
 pub(crate) async fn cert_expiry(state: &AppState) -> Vec<(String, i64)> {
-    let apps = sqlx::query_as::<_, App>(&format!(
+    let apps = sqlx::query_as::<_, App>(sqlx::AssertSqlSafe(format!(
         "SELECT {} FROM apps WHERE domains <> '' AND ssl_mode <> 'none' ORDER BY name",
         crate::models::APP_COLUMNS
-    ))
+    )))
     .fetch_all(&state.db)
     .await
     .unwrap_or_default();
@@ -590,10 +590,10 @@ pub async fn check(
     ));
 
     // 사이트 HTTPS · 인증서 만료
-    let apps = sqlx::query_as::<_, App>(&format!(
+    let apps = sqlx::query_as::<_, App>(sqlx::AssertSqlSafe(format!(
         "SELECT {} FROM apps WHERE domains <> '' ORDER BY name",
         crate::models::APP_COLUMNS
-    ))
+    )))
     .fetch_all(&state.db)
     .await?;
     let no_ssl: Vec<&str> = apps

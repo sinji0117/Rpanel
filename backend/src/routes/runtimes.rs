@@ -217,7 +217,7 @@ pub async fn delete(
         "SELECT COUNT(*) FROM apps WHERE runtime_version = ? AND kind IN ({})",
         vec!["?"; kinds.len()].join(", ")
     );
-    let mut q = sqlx::query_as::<_, (i64,)>(&sql).bind(&r.version);
+    let mut q = sqlx::query_as::<_, (i64,)>(sqlx::AssertSqlSafe(&*sql)).bind(&r.version);
     for k in kinds {
         q = q.bind(*k);
     }

@@ -1,3 +1,9 @@
 # cargo audit 설정 — 무시하는 항목은 이유를 꼭 적습니다.
 [advisories]
-ignore = []
+ignore = [
+  # libsqlite3-sys 0.30.1 — C SQLite 취약점. Rpanel 은 sqlx 의 sqlite 기능을 켜지 않아
+  # sqlx-sqlite · libsqlite3-sys 는 Cargo.lock 에 이름만 있고 빌드되지 않습니다(cargo 의 선택 기능 표기 방식).
+  # sqlx 0.9.0 이 libsqlite3-sys 를 <0.38 로 묶어 고친 버전(>=0.39)으로 올릴 수 없습니다.
+  # sqlx 가 범위를 넓히면 `cargo update -p libsqlite3-sys` 후 이 줄을 지우세요.
+  "RUSTSEC-2026-0459",
+]

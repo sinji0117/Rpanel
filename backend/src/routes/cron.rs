@@ -82,9 +82,9 @@ pub struct CronView {
 }
 
 pub async fn jobs_for_app(state: &AppState, app_id: u64) -> AppResult<Vec<CronJob>> {
-    Ok(sqlx::query_as::<_, CronJob>(&format!(
+    Ok(sqlx::query_as::<_, CronJob>(sqlx::AssertSqlSafe(format!(
         "SELECT {CRON_COLUMNS} FROM cron_jobs WHERE app_id = ? ORDER BY id"
-    ))
+    )))
     .bind(app_id)
     .fetch_all(&state.db)
     .await?)
@@ -206,9 +206,9 @@ async fn sync(state: &AppState, app: &App, job: &CronJob) -> AppResult<()> {
 }
 
 async fn fetch_job(state: &AppState, id: u64) -> AppResult<(CronJob, App)> {
-    let job = sqlx::query_as::<_, CronJob>(&format!(
+    let job = sqlx::query_as::<_, CronJob>(sqlx::AssertSqlSafe(format!(
         "SELECT {CRON_COLUMNS} FROM cron_jobs WHERE id = ?"
-    ))
+    )))
     .bind(id)
     .fetch_optional(&state.db)
     .await?

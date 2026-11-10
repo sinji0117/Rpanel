@@ -254,7 +254,7 @@ pub async fn audit_query(
             "SELECT l.id, l.user_id, u.email, l.action, l.target, l.ip, l.created_at \
              FROM audit_logs l LEFT JOIN users u ON u.id = l.user_id {filter} ORDER BY l.id DESC LIMIT ?"
         );
-        let mut q = sqlx::query_as::<_, AuditLog>(&sql);
+        let mut q = sqlx::query_as::<_, AuditLog>(sqlx::AssertSqlSafe(&*sql));
         for a in actions.unwrap_or_default() {
             q = q.bind(*a);
         }
@@ -482,11 +482,11 @@ pub async fn notify_list(
         return Ok((items, unread));
     }
     #[allow(clippy::type_complexity)]
-    let rows: Vec<(u64, String, String, String, String, Option<String>, Option<String>, Option<DateTime<Utc>>, DateTime<Utc>)> = sqlx::query_as(&format!(
+    let rows: Vec<(u64, String, String, String, String, Option<String>, Option<String>, Option<DateTime<Utc>>, DateTime<Utc>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT id, kind, level, title, CAST(COALESCE(params, '{{}}') AS CHAR), body, link, read_at, created_at \
          FROM notifications {} ORDER BY id DESC LIMIT ?",
         if unread_only { "WHERE read_at IS NULL" } else { "" }
-    ))
+    )))
     .bind(limit)
     .fetch_all(&state.db)
     .await?;

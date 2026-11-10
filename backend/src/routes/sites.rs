@@ -52,9 +52,9 @@ async fn check(domain: &str) -> (Option<u16>, Option<u64>, Option<String>) {
 
 /// GET /api/sites
 pub async fn list(State(state): State<AppState>, _u: AuthUser) -> AppResult<Json<Vec<SiteCheck>>> {
-    let apps_list = sqlx::query_as::<_, App>(&format!(
+    let apps_list = sqlx::query_as::<_, App>(sqlx::AssertSqlSafe(format!(
         "SELECT {APP_COLUMNS} FROM apps WHERE domains <> '' ORDER BY name"
-    ))
+    )))
     .fetch_all(&state.db)
     .await?;
     let last: Vec<(u64, String, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(

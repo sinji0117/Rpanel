@@ -183,11 +183,13 @@ fn clean(input: &AppInput, kind: AppKind) -> AppResult<Clean> {
 }
 
 pub async fn fetch(state: &AppState, id: u64) -> AppResult<App> {
-    sqlx::query_as::<_, App>(&format!("SELECT {APP_COLUMNS} FROM apps WHERE id = ?"))
-        .bind(id)
-        .fetch_optional(&state.db)
-        .await?
-        .ok_or(AppError::NotFound)
+    sqlx::query_as::<_, App>(sqlx::AssertSqlSafe(format!(
+        "SELECT {APP_COLUMNS} FROM apps WHERE id = ?"
+    )))
+    .bind(id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(AppError::NotFound)
 }
 
 /// 다른 앱이나 패널 전용 도메인이 이미 쓰는 도메인 거부
@@ -254,17 +256,19 @@ pub async fn list(
 ) -> AppResult<Json<Vec<App>>> {
     let rows = match q.project_id {
         Some(pid) => {
-            sqlx::query_as::<_, App>(&format!(
+            sqlx::query_as::<_, App>(sqlx::AssertSqlSafe(format!(
                 "SELECT {APP_COLUMNS} FROM apps WHERE project_id = ? ORDER BY name"
-            ))
+            )))
             .bind(pid)
             .fetch_all(&state.db)
             .await?
         }
         None => {
-            sqlx::query_as::<_, App>(&format!("SELECT {APP_COLUMNS} FROM apps ORDER BY name"))
-                .fetch_all(&state.db)
-                .await?
+            sqlx::query_as::<_, App>(sqlx::AssertSqlSafe(format!(
+                "SELECT {APP_COLUMNS} FROM apps ORDER BY name"
+            )))
+            .fetch_all(&state.db)
+            .await?
         }
     };
     Ok(Json(rows))

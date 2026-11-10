@@ -92,21 +92,23 @@ pub fn password_or_generate(pw: Option<String>) -> AppResult<String> {
 }
 
 pub async fn users_of(state: &AppState, db_id: u64) -> AppResult<Vec<DbUser>> {
-    Ok(sqlx::query_as::<_, DbUser>(&format!(
+    Ok(sqlx::query_as::<_, DbUser>(sqlx::AssertSqlSafe(format!(
         "SELECT {DB_USER_COLUMNS} FROM db_users WHERE database_id = ? ORDER BY id"
-    ))
+    )))
     .bind(db_id)
     .fetch_all(&state.db)
     .await?)
 }
 
 pub async fn list_for_app(state: &AppState, app_id: u64) -> AppResult<Vec<AppDatabase>> {
-    Ok(sqlx::query_as::<_, AppDatabase>(&format!(
-        "SELECT {DB_COLUMNS} FROM app_databases WHERE app_id = ? ORDER BY id"
-    ))
-    .bind(app_id)
-    .fetch_all(&state.db)
-    .await?)
+    Ok(
+        sqlx::query_as::<_, AppDatabase>(sqlx::AssertSqlSafe(format!(
+            "SELECT {DB_COLUMNS} FROM app_databases WHERE app_id = ? ORDER BY id"
+        )))
+        .bind(app_id)
+        .fetch_all(&state.db)
+        .await?,
+    )
 }
 
 pub async fn managed_env(state: &AppState, app: &App) -> AppResult<Vec<ManagedVar>> {
@@ -201,9 +203,9 @@ pub async fn list_all(
     user: AuthUser,
 ) -> AppResult<Json<serde_json::Value>> {
     user.require_full_admin()?;
-    let dbs = sqlx::query_as::<_, AppDatabase>(&format!(
+    let dbs = sqlx::query_as::<_, AppDatabase>(sqlx::AssertSqlSafe(format!(
         "SELECT {DB_COLUMNS} FROM app_databases ORDER BY name"
-    ))
+    )))
     .fetch_all(&state.db)
     .await?;
     let apps_rows: Vec<(u64, String, String, Option<u32>)> =
@@ -237,8 +239,8 @@ pub async fn list_all(
             users,
         });
     }
-    let redis_users: Vec<serde_json::Value> = sqlx::query_as::<_, RedisUser>(&format!(
-        "SELECT {REDIS_USER_COLUMNS} FROM redis_users ORDER BY username"
+    let redis_users: Vec<serde_json::Value> = sqlx::query_as::<_, RedisUser>(sqlx::AssertSqlSafe(
+        format!("SELECT {REDIS_USER_COLUMNS} FROM redis_users ORDER BY username"),
     ))
     .fetch_all(&state.db)
     .await?
@@ -434,9 +436,9 @@ pub async fn create_global(
 }
 
 async fn fetch_any(state: &AppState, db_id: u64) -> AppResult<AppDatabase> {
-    sqlx::query_as::<_, AppDatabase>(&format!(
+    sqlx::query_as::<_, AppDatabase>(sqlx::AssertSqlSafe(format!(
         "SELECT {DB_COLUMNS} FROM app_databases WHERE id = ?"
-    ))
+    )))
     .bind(db_id)
     .fetch_optional(&state.db)
     .await?
@@ -444,9 +446,9 @@ async fn fetch_any(state: &AppState, db_id: u64) -> AppResult<AppDatabase> {
 }
 
 async fn fetch_db(state: &AppState, app_id: u64, db_id: u64) -> AppResult<AppDatabase> {
-    sqlx::query_as::<_, AppDatabase>(&format!(
+    sqlx::query_as::<_, AppDatabase>(sqlx::AssertSqlSafe(format!(
         "SELECT {DB_COLUMNS} FROM app_databases WHERE id = ? AND app_id = ?"
-    ))
+    )))
     .bind(db_id)
     .bind(app_id)
     .fetch_optional(&state.db)
@@ -694,9 +696,9 @@ pub async fn user_create(
 }
 
 async fn fetch_user(state: &AppState, db_id: u64, uid: u64) -> AppResult<DbUser> {
-    sqlx::query_as::<_, DbUser>(&format!(
+    sqlx::query_as::<_, DbUser>(sqlx::AssertSqlSafe(format!(
         "SELECT {DB_USER_COLUMNS} FROM db_users WHERE id = ? AND database_id = ?"
-    ))
+    )))
     .bind(uid)
     .bind(db_id)
     .fetch_optional(&state.db)
@@ -818,9 +820,9 @@ pub struct RedisUserInput {
 }
 
 async fn fetch_redis_user(state: &AppState, id: u64) -> AppResult<RedisUser> {
-    sqlx::query_as::<_, RedisUser>(&format!(
+    sqlx::query_as::<_, RedisUser>(sqlx::AssertSqlSafe(format!(
         "SELECT {REDIS_USER_COLUMNS} FROM redis_users WHERE id = ?"
-    ))
+    )))
     .bind(id)
     .fetch_optional(&state.db)
     .await?

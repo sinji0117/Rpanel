@@ -214,9 +214,12 @@ async fn do_browse(
 ) -> AppResult<Value> {
     let mut conn = connect(state, c, Some(db)).await?;
     ensure_table(&mut conn, table).await?;
-    let cols: Vec<MySqlRow> = sqlx::query(&format!("SHOW FULL COLUMNS FROM {}", ident(table)))
-        .fetch_all(&mut conn)
-        .await?;
+    let cols: Vec<MySqlRow> = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SHOW FULL COLUMNS FROM {}",
+        ident(table)
+    )))
+    .fetch_all(&mut conn)
+    .await?;
     let columns: Vec<Value> = cols
         .iter()
         .map(|r| {
@@ -255,14 +258,17 @@ async fn do_browse(
         ),
         None => String::new(),
     };
-    let total: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {}", ident(table)))
-        .fetch_one(&mut conn)
-        .await?;
-    let rows: Vec<MySqlRow> = sqlx::query(&format!(
+    let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT COUNT(*) FROM {}",
+        ident(table)
+    )))
+    .fetch_one(&mut conn)
+    .await?;
+    let rows: Vec<MySqlRow> = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT * FROM {}{order_sql} LIMIT {size} OFFSET {}",
         ident(table),
         (page - 1) * size
-    ))
+    )))
     .fetch_all(&mut conn)
     .await?;
     let data: Vec<Vec<Value>> = rows
@@ -299,9 +305,12 @@ async fn known_columns(
     conn: &mut MySqlConnection,
     table: &str,
 ) -> AppResult<(Vec<String>, Vec<String>)> {
-    let cols: Vec<MySqlRow> = sqlx::query(&format!("SHOW COLUMNS FROM {}", ident(table)))
-        .fetch_all(&mut *conn)
-        .await?;
+    let cols: Vec<MySqlRow> = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SHOW COLUMNS FROM {}",
+        ident(table)
+    )))
+    .fetch_all(&mut *conn)
+    .await?;
     let names = cols
         .iter()
         .filter_map(|r| r.try_get_unchecked::<String, _>(0).ok())
@@ -360,9 +369,12 @@ async fn do_row(
         "insert" => {
             let vals = check_cols(&names, &input.values)?;
             if vals.is_empty() {
-                sqlx::query(&format!("INSERT INTO {} () VALUES ()", ident(table)))
-                    .execute(&mut conn)
-                    .await?
+                sqlx::query(sqlx::AssertSqlSafe(format!(
+                    "INSERT INTO {} () VALUES ()",
+                    ident(table)
+                )))
+                .execute(&mut conn)
+                .await?
             } else {
                 let cols = vals
                     .iter()
@@ -371,7 +383,7 @@ async fn do_row(
                     .join(", ");
                 let marks = vec!["?"; vals.len()].join(", ");
                 let sql = format!("INSERT INTO {} ({cols}) VALUES ({marks})", ident(table));
-                let mut q = sqlx::query(&sql);
+                let mut q = sqlx::query(sqlx::AssertSqlSafe(&*sql));
                 for (_, v) in &vals {
                     q = q.bind(as_param(v));
                 }
@@ -390,7 +402,7 @@ async fn do_row(
                 .collect::<Vec<_>>()
                 .join(", ");
             let sql = format!("UPDATE {} SET {set} WHERE {w} LIMIT 1", ident(table));
-            let mut q = sqlx::query(&sql);
+            let mut q = sqlx::query(sqlx::AssertSqlSafe(&*sql));
             for (_, v) in &vals {
                 q = q.bind(as_param(v));
             }
@@ -402,7 +414,7 @@ async fn do_row(
         "delete" => {
             let (w, kv) = where_pk(&pk, &input.key)?;
             let sql = format!("DELETE FROM {} WHERE {w} LIMIT 1", ident(table));
-            let mut q = sqlx::query(&sql);
+            let mut q = sqlx::query(sqlx::AssertSqlSafe(&*sql));
             for v in kv {
                 q = q.bind(as_param(v));
             }
@@ -437,7 +449,7 @@ async fn do_query(state: &AppState, c: &Creds, db: &str, sql: &str) -> AppResult
     let run = async {
         // 대부분은 prepared 로, 지원하지 않는 문장(1295)은 텍스트 프로토콜로
         let first = {
-            let mut s = sqlx::query(sql).fetch_many(&mut conn);
+            let mut s = sqlx::query(sqlx::AssertSqlSafe(sql)).fetch_many(&mut conn);
             let mut err = None;
             loop {
                 match s.try_next().await {
@@ -463,7 +475,7 @@ async fn do_query(state: &AppState, c: &Creds, db: &str, sql: &str) -> AppResult
         };
         match first {
             Some(e) if e.to_string().contains("1295") => {
-                let mut s = sqlx::raw_sql(sql).fetch_many(&mut conn);
+                let mut s = sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).fetch_many(&mut conn);
                 while let Some(item) = s.try_next().await? {
                     match item {
                         Either::Left(r) => affected += r.rows_affected(),
@@ -509,9 +521,9 @@ async fn do_query(state: &AppState, c: &Creds, db: &str, sql: &str) -> AppResult
 // ───────────── 패널 관리자 입구 ─────────────
 
 async fn admin_creds(state: &AppState, db_id: u64) -> AppResult<(Creds, String)> {
-    let db = sqlx::query_as::<_, AppDatabase>(&format!(
+    let db = sqlx::query_as::<_, AppDatabase>(sqlx::AssertSqlSafe(format!(
         "SELECT {DB_COLUMNS} FROM app_databases WHERE id = ?"
-    ))
+    )))
     .bind(db_id)
     .fetch_optional(&state.db)
     .await?

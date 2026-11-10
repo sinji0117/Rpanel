@@ -144,7 +144,7 @@ async fn web_terminal() {
         "audit_logs",
         "users",
     ] {
-        sqlx::query(&format!("DELETE FROM {t}"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {t}")))
             .execute(&state.db)
             .await
             .unwrap();

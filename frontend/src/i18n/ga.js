@@ -1507,4 +1507,13 @@ export default {
   "패널 접속자 IP 확인 방식을 바꿨습니다": "Athraíodh an chaoi a n-aimsíonn an painéal IP na gcuairteoirí",
   "바이러스 검사에서 감염 파일 {n}개를 찾았습니다 ({target})": "D’aimsigh an scanadh víreas {n} comhad ionfhabhtaithe ({target})",
   "바이러스 검사에서 감염 파일 발견": "D’aimsigh an scanadh víreas comhaid ionfhabhtaithe",
+  "서버를 다시 켭니다. 모든 사이트 · 데이터베이스 · 패널이 1~3분 동안 멈춥니다.": "Atosaíonn sé an freastalaí. Stopfaidh gach suíomh, bunachar sonraí agus an painéal ar feadh 1–3 nóiméad.",
+  "내 비밀번호": "Mo phasfhocal",
+  "{n}초 뒤에 재시작합니다.": "Atosú i gceann {n} soicind.",
+  "재시작 취소": "Cealaigh an t-atosú",
+  "서버가 다시 켜지는 중입니다… 보통 1~3분 걸립니다. 켜지면 이 화면을 자동으로 새로 고칩니다.": "Tá an freastalaí ag teacht ar ais… Tógann sé 1–3 nóiméad de ghnáth. Athlódálfar an leathanach seo go huathoibríoch nuair a bheidh sé ar ais.",
+  "10분이 넘도록 응답이 없습니다. 서버 업체의 콘솔에서 서버 상태를 확인하세요.": "Gan freagra le breis is 10 nóiméad. Seiceáil stádas an fhreastalaí i gconsól do sholáthraí óstála.",
+  "지금 서버 재시작": "Atosaigh an freastalaí anois",
+  "서버를 재시작합니다": "An freastalaí á atosú",
+  "비밀번호가 올바르지 않습니다": "Tá an pasfhocal mícheart",
 }

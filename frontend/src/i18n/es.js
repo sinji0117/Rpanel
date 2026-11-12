@@ -1507,4 +1507,13 @@ export default {
   "패널 접속자 IP 확인 방식을 바꿨습니다": "Se cambió cómo el panel detecta la IP de los visitantes",
   "바이러스 검사에서 감염 파일 {n}개를 찾았습니다 ({target})": "El análisis de virus encontró {n} archivos infectados ({target})",
   "바이러스 검사에서 감염 파일 발견": "El análisis de virus encontró archivos infectados",
+  "서버를 다시 켭니다. 모든 사이트 · 데이터베이스 · 패널이 1~3분 동안 멈춥니다.": "Reinicia el servidor. Todos los sitios, bases de datos y el panel se detendrán de 1 a 3 minutos.",
+  "내 비밀번호": "Mi contraseña",
+  "{n}초 뒤에 재시작합니다.": "Reinicio en {n} segundos.",
+  "재시작 취소": "Cancelar reinicio",
+  "서버가 다시 켜지는 중입니다… 보통 1~3분 걸립니다. 켜지면 이 화면을 자동으로 새로 고칩니다.": "El servidor se está volviendo a encender… Suele tardar de 1 a 3 minutos. Esta página se recargará sola cuando vuelva.",
+  "10분이 넘도록 응답이 없습니다. 서버 업체의 콘솔에서 서버 상태를 확인하세요.": "Sin respuesta durante más de 10 minutos. Compruebe el estado del servidor en la consola de su proveedor.",
+  "지금 서버 재시작": "Reiniciar el servidor ahora",
+  "서버를 재시작합니다": "Reiniciando el servidor",
+  "비밀번호가 올바르지 않습니다": "La contraseña no es correcta",
 }

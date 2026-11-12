@@ -1507,4 +1507,13 @@ export default {
   "패널 접속자 IP 확인 방식을 바꿨습니다": "Megváltozott, hogyan állapítja meg a panel a látogatók IP-jét",
   "바이러스 검사에서 감염 파일 {n}개를 찾았습니다 ({target})": "A vírusvizsgálat {n} fertőzött fájlt talált ({target})",
   "바이러스 검사에서 감염 파일 발견": "A vírusvizsgálat fertőzött fájlokat talált",
+  "서버를 다시 켭니다. 모든 사이트 · 데이터베이스 · 패널이 1~3분 동안 멈춥니다.": "Újraindítja a szervert. Minden webhely, adatbázis és a panel 1–3 percre leáll.",
+  "내 비밀번호": "Saját jelszó",
+  "{n}초 뒤에 재시작합니다.": "Újraindítás {n} másodperc múlva.",
+  "재시작 취소": "Újraindítás megszakítása",
+  "서버가 다시 켜지는 중입니다… 보통 1~3분 걸립니다. 켜지면 이 화면을 자동으로 새로 고칩니다.": "A szerver újraindul… Ez általában 1–3 percig tart. Ha visszaáll, ez az oldal magától frissül.",
+  "10분이 넘도록 응답이 없습니다. 서버 업체의 콘솔에서 서버 상태를 확인하세요.": "Több mint 10 perce nincs válasz. Ellenőrizd a szerver állapotát a szolgáltató konzolján.",
+  "지금 서버 재시작": "Szerver újraindítása most",
+  "서버를 재시작합니다": "A szerver újraindul",
+  "비밀번호가 올바르지 않습니다": "A jelszó helytelen",
 }

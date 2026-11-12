@@ -1507,4 +1507,13 @@ export default {
   "패널 접속자 IP 확인 방식을 바꿨습니다": "Đã đổi cách bảng điều khiển xác định IP người truy cập",
   "바이러스 검사에서 감염 파일 {n}개를 찾았습니다 ({target})": "Quét virus tìm thấy {n} tệp nhiễm ({target})",
   "바이러스 검사에서 감염 파일 발견": "Quét virus phát hiện tệp nhiễm",
+  "서버를 다시 켭니다. 모든 사이트 · 데이터베이스 · 패널이 1~3분 동안 멈춥니다.": "Khởi động lại máy chủ. Mọi trang web, cơ sở dữ liệu và bảng điều khiển sẽ dừng 1–3 phút.",
+  "내 비밀번호": "Mật khẩu của tôi",
+  "{n}초 뒤에 재시작합니다.": "Khởi động lại sau {n} giây.",
+  "재시작 취소": "Hủy khởi động lại",
+  "서버가 다시 켜지는 중입니다… 보통 1~3분 걸립니다. 켜지면 이 화면을 자동으로 새로 고칩니다.": "Máy chủ đang khởi động lại… Thường mất 1–3 phút. Trang này sẽ tự tải lại khi máy chủ hoạt động trở lại.",
+  "10분이 넘도록 응답이 없습니다. 서버 업체의 콘솔에서 서버 상태를 확인하세요.": "Không có phản hồi hơn 10 phút. Hãy kiểm tra trạng thái máy chủ trong bảng điều khiển của nhà cung cấp.",
+  "지금 서버 재시작": "Khởi động lại máy chủ ngay",
+  "서버를 재시작합니다": "Đang khởi động lại máy chủ",
+  "비밀번호가 올바르지 않습니다": "Mật khẩu không đúng",
 }

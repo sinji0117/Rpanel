@@ -2,6 +2,7 @@
 // 켜기 스위치를 누르면 서버에 없을 때 자동으로 설치하고 바로 씁니다 (설치에 1~3분 걸릴 수 있음).
 import { useEffect, useState } from 'react'
 import { confirmDialog } from '../components/Dialog'
+import RebootButton from '../components/RebootButton'
 import { ErrorBox, Field, Loading, RefreshButton, Section } from '../components/ui'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
@@ -317,6 +318,11 @@ export function UpdatesTab() {
           </div>
         </dl>
         {u.reboot_required && u.reboot_pkgs.length > 0 && <p className="mt-2 text-xs text-warn">{t('재시작해야 적용되는 패키지: {pkgs}', { pkgs: u.reboot_pkgs.join(', ') })}</p>}
+        {u.reboot_required && (
+          <div className="mt-2">
+            <RebootButton className="btn-danger px-3 py-1.5 text-xs" label={t('지금 서버 재시작')} />
+          </div>
+        )}
         {u.last_result && <p className="mt-2 font-mono text-xs break-words text-ink-400">{u.last_result}</p>}
         <div className="mt-4 flex flex-wrap gap-2">
           {admin && u.installed && (

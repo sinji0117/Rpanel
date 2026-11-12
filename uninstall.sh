@@ -119,7 +119,7 @@ done
 rm -f /etc/nginx/conf.d/rpanel.conf /etc/nginx/rpanel-panel-allow.conf /etc/nginx/rpanel-panel-realip.conf /etc/letsencrypt/renewal-hooks/deploy/rpanel-nginx-reload
 # 설치할 때 꺼 둔 Nginx 기본 페이지를 되살림
 if [[ -f /etc/nginx/sites-available/default && ! -e /etc/nginx/sites-enabled/default ]] \
-   && ! ls /etc/nginx/sites-enabled/ 2>/dev/null | grep -q .; then
+   && ! ls /etc/nginx/sites-enabled/ 2>/dev/null | grep . >/dev/null; then
   ln -s /etc/nginx/sites-available/default /etc/nginx/sites-enabled/default
   # IPv6 가 없는 서버 등에서 기본 페이지가 오류를 내면 다시 끔
   command -v nginx >/dev/null && ! nginx -t >/dev/null 2>&1 && rm -f /etc/nginx/sites-enabled/default
@@ -144,7 +144,7 @@ if [[ -f /etc/ssh/sshd_config.d/50-rpanel-sites.conf ]]; then
   systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || true
   info "사이트 계정 SSH 비밀번호 로그인 설정 제거"
 fi
-if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+if command -v ufw >/dev/null && ufw status 2>/dev/null | grep "Status: active" >/dev/null; then
   ufw --force delete allow 8443/tcp >/dev/null 2>&1 || true
   allow="$(envget RPANEL_ALLOW_FROM)"
   for net in ${allow//,/ }; do
@@ -234,7 +234,7 @@ say "사이트 계정·파일 삭제"
 if [[ -f /etc/rpanel/site-accounts ]]; then
   while read -r _slug extra; do
     [[ "$extra" =~ ^[a-z][a-z0-9-]{2,31}$ ]] || continue
-    id -nG "$extra" 2>/dev/null | tr ' ' '\n' | grep -qx rpanel-sites || continue
+    id -nG "$extra" 2>/dev/null | tr ' ' '\n' | grep -x rpanel-sites >/dev/null || continue
     pkill -u "$extra" 2>/dev/null || true
     userdel --remove "$extra" >/dev/null 2>&1 || userdel "$extra" >/dev/null 2>&1 || true
     rm -rf --one-file-system "/home/$extra"
@@ -244,7 +244,7 @@ fi
 for user in "${SITE_USERS[@]}"; do
   [[ "$user" =~ ^[a-z][a-z0-9-]{2,31}$ ]] || continue
   # rpanel 이 만든 계정(rpanel-sites 그룹)만 지움
-  id -nG "$user" 2>/dev/null | tr ' ' '\n' | grep -qx rpanel-sites || continue
+  id -nG "$user" 2>/dev/null | tr ' ' '\n' | grep -x rpanel-sites >/dev/null || continue
   pkill -u "$user" 2>/dev/null || true
   sleep 0.3
   gpasswd -d www-data "$user" >/dev/null 2>&1 || true

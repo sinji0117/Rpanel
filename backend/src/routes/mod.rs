@@ -68,6 +68,11 @@ pub fn router(state: AppState) -> Router {
         .route("/logs/system", get(system::system_log))
         .route("/system/events", get(system::events))
         .route("/system/processes", get(system::processes))
+        .route(
+            "/system/reboot",
+            get(protect::reboot_get).post(protect::reboot),
+        )
+        .route("/system/reboot/cancel", post(protect::reboot_cancel))
         // 보안
         .route("/security/check", get(security::check))
         .route("/security/firewall", get(security::firewall))

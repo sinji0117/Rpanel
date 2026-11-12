@@ -1507,4 +1507,13 @@ export default {
   "패널 접속자 IP 확인 방식을 바꿨습니다": "Art der Erkennung der Besucher-IP geändert",
   "바이러스 검사에서 감염 파일 {n}개를 찾았습니다 ({target})": "Virenscan hat {n} infizierte Dateien gefunden ({target})",
   "바이러스 검사에서 감염 파일 발견": "Virenscan hat infizierte Dateien gefunden",
+  "서버를 다시 켭니다. 모든 사이트 · 데이터베이스 · 패널이 1~3분 동안 멈춥니다.": "Startet den Server neu. Alle Websites, Datenbanken und das Panel stehen 1–3 Minuten still.",
+  "내 비밀번호": "Mein Passwort",
+  "{n}초 뒤에 재시작합니다.": "Neustart in {n} Sekunden.",
+  "재시작 취소": "Neustart abbrechen",
+  "서버가 다시 켜지는 중입니다… 보통 1~3분 걸립니다. 켜지면 이 화면을 자동으로 새로 고칩니다.": "Der Server startet neu… Das dauert meist 1–3 Minuten. Diese Seite lädt automatisch neu, sobald er wieder da ist.",
+  "10분이 넘도록 응답이 없습니다. 서버 업체의 콘솔에서 서버 상태를 확인하세요.": "Seit über 10 Minuten keine Antwort. Prüfen Sie den Serverstatus in der Konsole Ihres Hosting-Anbieters.",
+  "지금 서버 재시작": "Server jetzt neu starten",
+  "서버를 재시작합니다": "Server wird neu gestartet",
+  "비밀번호가 올바르지 않습니다": "Das Passwort ist falsch",
 }

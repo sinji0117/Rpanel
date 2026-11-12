@@ -1507,4 +1507,13 @@ export default {
   "패널 접속자 IP 확인 방식을 바꿨습니다": "Zmenený spôsob zisťovania IP návštevníkov",
   "바이러스 검사에서 감염 파일 {n}개를 찾았습니다 ({target})": "Antivírusová kontrola našla infikovaných súborov: {n} ({target})",
   "바이러스 검사에서 감염 파일 발견": "Antivírusová kontrola našla infikované súbory",
+  "서버를 다시 켭니다. 모든 사이트 · 데이터베이스 · 패널이 1~3분 동안 멈춥니다.": "Reštartuje server. Všetky weby, databázy a panel sa na 1–3 minúty zastavia.",
+  "내 비밀번호": "Moje heslo",
+  "{n}초 뒤에 재시작합니다.": "Reštart o {n} s.",
+  "재시작 취소": "Zrušiť reštart",
+  "서버가 다시 켜지는 중입니다… 보통 1~3분 걸립니다. 켜지면 이 화면을 자동으로 새로 고칩니다.": "Server sa znova spúšťa… Zvyčajne to trvá 1–3 minúty. Stránka sa sama obnoví, keď bude server späť.",
+  "10분이 넘도록 응답이 없습니다. 서버 업체의 콘솔에서 서버 상태를 확인하세요.": "Viac ako 10 minút bez odpovede. Skontrolujte stav servera v konzole poskytovateľa.",
+  "지금 서버 재시작": "Reštartovať server teraz",
+  "서버를 재시작합니다": "Server sa reštartuje",
+  "비밀번호가 올바르지 않습니다": "Heslo je nesprávne",
 }

@@ -210,7 +210,7 @@ DROP DATABASE IF EXISTS test;
 DELETE FROM mysql.db WHERE Db = 'test' OR Db = 'test\_%';
 FLUSH PRIVILEGES;
 SQL
-if ss -Htln 2>/dev/null | awk '{print $4}' | grep -E ':3306$' | grep -qvE '^(127\.0\.0\.1|\[::1\]):'; then
+if ss -Htln 2>/dev/null | awk '{print $4}' | grep -E ':3306$' | grep -vE '^(127\.0\.0\.1|\[::1\]):' >/dev/null; then
   warn "3306 이 127.0.0.1 밖에서도 리스닝 중입니다: ss -tlnp | grep 3306"
 else
   info "3306 → 127.0.0.1 만 리스닝"

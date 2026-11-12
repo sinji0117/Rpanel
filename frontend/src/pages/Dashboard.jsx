@@ -11,6 +11,7 @@ import SystemResourceMonitor from '../components/SystemResourceMonitor'
 import SystemLogViewer from '../components/SystemLogViewer'
 import ExportDataModal from '../components/ExportDataModal'
 import HistoricalTrendChart from '../components/HistoricalTrendChart'
+import RebootButton from '../components/RebootButton'
 import SystemSnapshotModal from '../components/SystemSnapshotModal'
 import { t, tx } from '../i18n'
 
@@ -250,6 +251,8 @@ export default function Dashboard() {
               <span aria-hidden="true">📥</span>
               <span>{t('내보내기')}</span>
             </button>
+
+            <RebootButton className="btn-ghost inline-flex items-center gap-1.5 px-3 py-1.5 text-xs text-ink-300 hover:text-ink-100 hover:border-ink-600 cursor-pointer" />
 
             <Link to="/sites?new=1" className="btn-primary">
               {t('+ 사이트 추가')}

@@ -34,6 +34,7 @@ export function createMockBackend({ needsSetup = false } = {}) {
     au: { installed: true, enabled: false, scope: 'security', reboot: false, reboot_time: '04:00', remove_unused: true, running: false },
     av: { installed: false, running: false, last: null, found: [], quarantine: [], schedule: { when: 'off', time: '03:30' } },
     realipProxy: null,
+    reboot: false,
     // 2단계 인증 (인증 앱 코드는 항상 123456 으로 가정)
     totp: { enabled: false, recovery: [] },
     require2fa: false,
@@ -376,6 +377,15 @@ export function createMockBackend({ needsSetup = false } = {}) {
       if (method === 'PUT') db.realipProxy = body.proxy || null
       const seen = db.realipProxy ? '203.0.113.9' : '10.0.0.10'
       return json(route, 200, { proxy: db.realipProxy, seen_ip: seen, seen_private: !db.realipProxy, forwarded: db.realipProxy ? null : '203.0.113.9', added_allow: null })
+    }
+    if (path === '/system/reboot' && method === 'POST') {
+      if (body.password !== 'correct-horse-1') return json(route, 400, { error: 'bad_request', message: '비밀번호가 올바르지 않습니다' })
+      db.reboot = true
+      return json(route, 200, { scheduled: true, required: false, uptime: 100, booted: 0 })
+    }
+    if (path === '/system/reboot/cancel' && method === 'POST') {
+      db.reboot = false
+      return json(route, 200, { scheduled: false, required: false, uptime: 100, booted: 0 })
     }
     if (path === '/security/logins')
       return json(route, 200, {

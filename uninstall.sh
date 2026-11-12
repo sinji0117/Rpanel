@@ -102,8 +102,12 @@ if [[ ${#units[@]} -gt 0 ]]; then
   systemctl disable --now "${units[@]}" >/dev/null 2>&1 || true
   info "서비스·예약 작업 ${#units[@]}개 중지"
 fi
+# 바이러스 검사 (예약 · 진행 중인 검사) — fail2ban · 자동 업데이트 · ClamAV 프로그램과 설정은 서버 보안용이라 남겨 둡니다
+systemctl disable --now rpanel-avscan-scheduled.timer >/dev/null 2>&1 || true
+systemctl stop rpanel-avscan rpanel-autoupdate-now >/dev/null 2>&1 || true
 rm -f /etc/systemd/system/rpanel.service /etc/systemd/system/rpanel-app-*.service \
-      /etc/systemd/system/rpanel-cron-*.timer /etc/systemd/system/rpanel-cron-*.service
+      /etc/systemd/system/rpanel-cron-*.timer /etc/systemd/system/rpanel-cron-*.service \
+      /etc/systemd/system/rpanel-avscan-scheduled.timer /etc/systemd/system/rpanel-avscan-scheduled.service
 systemctl daemon-reload
 
 # ───────────── 2. Nginx 설정 ─────────────
@@ -112,7 +116,7 @@ n=0
 for f in /etc/nginx/sites-enabled/rpanel-* /etc/nginx/sites-available/rpanel-*; do
   [[ -e "$f" || -L "$f" ]] && { rm -f "$f"; n=$((n + 1)); }
 done
-rm -f /etc/nginx/conf.d/rpanel.conf /etc/nginx/rpanel-panel-allow.conf /etc/letsencrypt/renewal-hooks/deploy/rpanel-nginx-reload
+rm -f /etc/nginx/conf.d/rpanel.conf /etc/nginx/rpanel-panel-allow.conf /etc/nginx/rpanel-panel-realip.conf /etc/letsencrypt/renewal-hooks/deploy/rpanel-nginx-reload
 # 설치할 때 꺼 둔 Nginx 기본 페이지를 되살림
 if [[ -f /etc/nginx/sites-available/default && ! -e /etc/nginx/sites-enabled/default ]] \
    && ! ls /etc/nginx/sites-enabled/ 2>/dev/null | grep -q .; then

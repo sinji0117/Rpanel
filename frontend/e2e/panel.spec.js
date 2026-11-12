@@ -1370,3 +1370,53 @@ test('터미널: 사이트 터미널 입출력 · 서버 터미널은 꺼짐 안
   await page.getByRole('button', { name: '터미널 열기' }).click()
   await expect(page.getByTestId('terminal')).toContainText('site@server:~$')
 })
+
+test('서버 보호: fail2ban 켜기(자동 설치) · 자동 업데이트 · 바이러스 검사 → 격리 · 접속자 실제 IP', async ({ page }) => {
+  const backend = createMockBackend()
+  await loginAs(page, backend)
+
+  // fail2ban: 스위치 하나로 설치 + 켜기, 차단 해제
+  await page.goto('/security?tab=fail2ban')
+  await expect(page.getByTestId('f2b-state')).toContainText('설치되어 있지 않음')
+  await page.getByRole('switch', { name: 'fail2ban 사용' }).click()
+  await expect(page.getByTestId('f2b-state')).toContainText('동작 중')
+  expect(backend.db.f2b.settings.maxretry).toBe(5)
+  await expect(page.getByTestId('jail-sshd')).toBeVisible()
+  await page.getByRole('list', { name: '차단된 IP' }).getByRole('button', { name: '해제' }).click()
+  await expect(page.getByText('지금 차단된 IP 가 없습니다')).toBeVisible()
+  await page.getByLabel('IP 직접 차단 (SSH)').fill('203.0.113.9')
+  await page.getByRole('button', { name: '차단', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('막을 수 없습니다')
+
+  // 자동 보안 업데이트
+  await page.goto('/security?tab=updates')
+  await expect(page.getByTestId('au-state')).toContainText('꺼짐')
+  await expect(page.getByTestId('au-pending')).toContainText('3개 (보안 1개)')
+  await page.getByRole('switch', { name: '필요하면 서버 자동 재시작' }).check()
+  await page.getByLabel('재시작 시각').fill('03:15')
+  await page.getByRole('button', { name: '저장하고 켜기' }).click()
+  await expect(page.getByTestId('au-state')).toContainText('켜짐')
+  expect(backend.db.au).toMatchObject({ enabled: true, reboot: true, reboot_time: '03:15', scope: 'security' })
+
+  // 바이러스 검사: 설치 → 검사 → 격리 → 되돌리기
+  await page.goto('/security?tab=antivirus')
+  await page.getByTestId('av-install').click()
+  await expect(page.getByTestId('av-db')).toContainText('최신화')
+  await page.getByTestId('av-scan').click()
+  await expect(page.getByTestId('av-last')).toContainText('감염 파일 발견')
+  await expect(page.getByTestId('av-found')).toContainText('/home/example/htdocs/up.php')
+  await page.addLocatorHandler(page.getByRole('alertdialog'), (d) => d.locator('button[type=submit]').click(), { noWaitAfter: true, times: 2 })
+  await page.getByRole('button', { name: '격리', exact: true }).click()
+  await expect(page.getByTestId('av-found')).toContainText('처리됨')
+  await expect(page.getByRole('list', { name: '격리함' })).toContainText('Php.Webshell.Generic')
+  await page.getByRole('button', { name: '되돌리기' }).click()
+  await expect(page.getByRole('list', { name: '격리함' })).toHaveCount(0)
+
+  // 접속자 IP: 10.0.0.10(프록시) → 실제 공인 IP
+  await page.goto('/security?tab=logins')
+  await expect(page.getByTestId('realip-seen')).toHaveText('10.0.0.10')
+  await expect(page.getByText('203.0.113.9 입니다')).toBeVisible()
+  await page.getByTestId('realip-fix').click()
+  await expect(page.getByTestId('realip-seen')).toHaveText('203.0.113.9')
+  await expect(page.getByTestId('realip-state')).toContainText('10.0.0.10')
+})

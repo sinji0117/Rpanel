@@ -9,12 +9,16 @@ import { del, get, post, put } from '../lib/api'
 import { ago, dateTime } from '../lib/format'
 import { qrPath } from '../lib/qr'
 import { useFetch } from '../lib/useFetch'
+import { AntivirusTab, Fail2banTab, RealIpSection, UpdatesTab } from './SecurityProtect'
 import { PanelAccess } from './Settings'
 
 const TABS = [
   { id: 'check', label: '보안 점검' },
   { id: 'firewall', label: '방화벽' },
   { id: 'logins', label: '로그인 보안' },
+  { id: 'fail2ban', label: 'fail2ban' },
+  { id: 'updates', label: '자동 업데이트' },
+  { id: 'antivirus', label: '바이러스 검사' },
   { id: '2fa', label: '2단계 인증' },
 ]
 
@@ -51,7 +55,8 @@ function describe(it) {
     case 'fail2ban':
       return {
         title: t('fail2ban (SSH 무차별 대입 차단)'),
-        desc: ok ? t('동작 중입니다.') : t('없거나 꺼져 있습니다. 설치: sudo apt install fail2ban'),
+        desc: ok ? t('동작 중입니다.') : t('없거나 꺼져 있습니다. 설정하기를 누르면 바로 설치하고 켤 수 있습니다.'),
+        tab: 'fail2ban',
       }
     case 'ssh_port':
       return {
@@ -61,7 +66,23 @@ function describe(it) {
     case 'auto_updates':
       return {
         title: t('자동 보안 업데이트'),
-        desc: ok ? t('켜져 있습니다.') : t('꺼져 있습니다. sudo apt install unattended-upgrades 후 sudo dpkg-reconfigure -plow unattended-upgrades'),
+        desc: ok ? t('켜져 있습니다.') : t('꺼져 있습니다. 설정하기를 누르면 바로 설치하고 켤 수 있습니다.'),
+        tab: 'updates',
+      }
+    case 'antivirus':
+      return {
+        title: t('바이러스 검사 (ClamAV)'),
+        desc:
+          d.status === 'missing'
+            ? t('설치되어 있지 않습니다. 사이트 파일의 웹셸 · 악성 코드를 찾으려면 설치하세요.')
+            : it.level === 'fail'
+              ? t('마지막 검사에서 감염 파일 {n}개를 찾았습니다. 격리하세요.', { n: d.infected })
+              : !d.db_ready
+                ? t('바이러스 서명을 받는 중입니다.')
+                : it.level === 'warn'
+                  ? t('최근 8일 안에 검사한 기록이 없습니다. 예약 검사를 켜세요.')
+                  : t('최근 검사에서 감염 파일이 없었습니다.'),
+        tab: 'antivirus',
       }
     case 'panel_access':
       return {
@@ -429,6 +450,7 @@ function LoginsTab() {
   return (
     <div className="space-y-4">
       <SessionsSection />
+      <RealIpSection />
       <PanelAccess />
       <Section title={t('로그인 시도 제한')} desc={t('IP·계정마다 5분에 {n}번까지 로그인을 시도할 수 있습니다. 넘으면 5분 동안 막힙니다.', { n: limit })} actions={<RefreshButton onClick={() => d.reload()} busy={d.refreshing} />}>
         {counters.length ? (
@@ -834,11 +856,14 @@ export default function SecurityPage() {
   const go = (id) => setParams({ tab: id }, { replace: true })
   return (
     <>
-      <PageHeader title={t('보안')} help={t('서버와 패널의 보안 상태를 점검하고, 방화벽 · 로그인 제한 · 2단계 인증을 관리합니다.')} />
+      <PageHeader title={t('보안')} help={t('서버와 패널의 보안 상태를 점검하고, 방화벽 · 로그인 제한 · fail2ban · 자동 업데이트 · 바이러스 검사 · 2단계 인증을 관리합니다.')} />
       <Tabs tabs={TABS.map((x) => ({ id: x.id, label: t(x.label) }))} active={tab} onChange={go} />
       {tab === 'check' && <CheckTab go={go} />}
       {tab === 'firewall' && <FirewallTab />}
       {tab === 'logins' && <LoginsTab />}
+      {tab === 'fail2ban' && <Fail2banTab />}
+      {tab === 'updates' && <UpdatesTab />}
+      {tab === 'antivirus' && <AntivirusTab />}
       {tab === '2fa' && <TwoFactorTab />}
     </>
   )

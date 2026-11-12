@@ -2,6 +2,25 @@
 
 버전 번호는 [Semantic Versioning](https://semver.org/lang/ko/)을 따릅니다. 업데이트는 서버에서 `sudo rpanel-update`.
 
+## v0.19.0 — 2026-11-13
+
+**서버 보호: fail2ban · 자동 보안 업데이트 · 바이러스 검사, 로그인 기록의 실제 IP**
+
+- **보안 › fail2ban**: 스위치를 켜면 서버에 없을 때 자동으로 설치하고 바로 동작합니다. SSH(sshd) 감시와, 여러 번 차단된 IP 를 1주일 동안 모든 포트에서 막는 recidive 를 켭니다.
+  허용 실패 횟수 · 감시 시간 · 차단 시간 · 예외 IP 를 화면에서 바꾸고, 차단된 IP 를 보고 해제하거나 직접 차단할 수 있습니다.
+  지금 접속한 관리자 IP · 패널 접속 허용 IP · 앞단 프록시는 자동으로 예외에 넣어 스스로 잠기지 않게 합니다. 설정 파일은 `/etc/fail2ban/jail.d/rpanel.local` 하나이고, 적용 전에 `fail2ban-client -t` 로 확인해 틀리면 되돌립니다.
+- **보안 › 자동 업데이트**: unattended-upgrades 를 켜면(없으면 자동 설치) Ubuntu 보안 업데이트를 매일 설치합니다. 보안만(기본) / 보안 + 일반 업데이트, 필요할 때 정한 시각에 자동 재시작, 쓰지 않는 패키지 정리를 고릅니다.
+  받을 수 있는 업데이트 수, 마지막 실행, 재시작 필요 여부를 보여 주고 **지금 업데이트** · 기록 보기를 할 수 있습니다. MariaDB · MongoDB · Redis 같은 외부 저장소는 자동으로 올리지 않습니다.
+- **보안 › 바이러스 검사 (ClamAV)**: **설치하고 사용하기** 한 번으로 ClamAV 와 서명 자동 업데이트(clamav-freshclam)를 설치합니다. 상주 데몬(clamd) 없이 검사할 때만 메모리를 씁니다(약 1GB).
+  전체(모든 사이트 · 앱 · 임시 폴더) 또는 사이트 하나를 검사하고, 찾은 파일은 **격리**(아무도 못 읽는 `/var/lib/rpanel/av/quarantine`) · 되돌리기 · 완전히 지우기를 할 수 있습니다. 매일 · 매주 예약 검사, 감염 파일을 찾으면 알림(새 알림 종류 `malware`).
+  검사는 `rpanel-avscan` systemd 유닛으로 낮은 우선순위(nice 19 · idle I/O · CPU 80%)로 돌아 창을 닫아도 계속됩니다. 보안 점검에도 바이러스 검사 항목이 생겼습니다.
+- **고침: 로그인 보안 · 세션 · 감사 기록에 접속자 IP 가 앞단 프록시 주소(예: 10.0.0.10)로 찍힘**
+  - 패널 Nginx 가 앞단 프록시(Nginx Proxy Manager 등)가 보낸 `X-Forwarded-For` 로 실제 공인 IP 를 복원합니다 (`/etc/nginx/rpanel-panel-realip.conf`). 패널 접속 IP 제한도 이제 실제 IP 로 검사합니다.
+  - proxy 모드(`RPANEL_TRUSTED_PROXY`)로 설치한 서버는 업데이트(`sudo rpanel-update`)만 하면 자동으로 켜집니다. 단, 패널 접속 IP 에 프록시 주소를 넣어 둔 경우는 잠기지 않도록 건너뛰고 경고합니다.
+  - **보안 › 로그인 보안 › 접속자 IP**: 지금 보이는 IP 가 내부 주소이면 프록시가 보낸 원래 IP 를 보여 주고, 버튼 하나로 켤 수 있습니다. 패널 접속 IP 를 제한 중이면 내 실제 IP 를 먼저 허용 목록에 넣어 잠기지 않게 합니다.
+- helper 명령 추가: `fail2ban-*` · `autoupdate-*` · `av-*` · `panel-realip`. 계약 테스트(`helper_server_protection_args`)가 잘못된 인자를 거부하는지 확인합니다.
+- 제거(`rpanel-uninstall`)는 예약 검사 타이머와 실제 IP 설정만 지우고, fail2ban · 자동 업데이트 · ClamAV 는 서버 보안을 위해 남겨 둡니다.
+
 ## v0.18.2 — 2026-11-10
 
 **보안: `rsa` 취약점(RUSTSEC-2023-0071 · Marvin Attack) 의존성 제거**

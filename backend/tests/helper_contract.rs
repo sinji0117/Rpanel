@@ -1149,3 +1149,128 @@ fn site_terminal_needs_a_registered_site_user() {
     assert!(err.contains("리눅스 계정이 없습니다"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn helper_server_protection_args() {
+    let tmp = std::env::temp_dir().join(format!("rpanel-protect-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let run = |args: &[&str]| {
+        Command::new("bash")
+            .arg(helper())
+            .args(args)
+            .env("RPANEL_TEST_F2B_CONF", tmp.join("f2b.local"))
+            .env("RPANEL_TEST_AU_DIR", &tmp)
+            .env("RPANEL_TEST_PANEL_REALIP", tmp.join("realip.conf"))
+            .env("RPANEL_TEST_AV", tmp.join("av"))
+            .output()
+            .unwrap()
+    };
+    // fail2ban: 숫자 범위 · 예외 IP 목록 검사
+    for bad in [
+        ["59", "600", "5", "1", "none"],
+        ["3600", "600", "0", "1", "none"],
+        ["3600", "600", "5", "2", "none"],
+        ["3600", "600", "5", "1", "1.2.3.4;x"],
+        ["3600", "600", "5", "1", "1.2.3.4\nenabled = false"],
+        ["3600", "99999", "5", "1", "none"],
+    ] {
+        let mut a = vec!["fail2ban-enable"];
+        a.extend(bad);
+        assert!(!run(&a).status.success(), "{bad:?} accepted");
+    }
+    assert!(run(&[
+        "fail2ban-enable",
+        "3600",
+        "600",
+        "5",
+        "0",
+        "203.0.113.5,10.0.0.0/24"
+    ])
+    .status
+    .success());
+    let s = std::fs::read_to_string(tmp.join("f2b.local")).unwrap();
+    assert!(s.starts_with("# managed by rpanel"), "{s}");
+    assert!(
+        s.contains("ignoreip = 127.0.0.1/8 ::1 203.0.113.5 10.0.0.0/24\n"),
+        "{s}"
+    );
+    assert!(s.contains("[sshd]\nenabled = true"), "{s}");
+    assert!(s.contains("[recidive]\nenabled  = false"), "{s}");
+    for bad in [
+        &["fail2ban-ban", "nginx", "1.2.3.4"][..],
+        &["fail2ban-unban", "1.2.3.4/8"],
+        &["fail2ban-ban", "sshd", "127.0.0.1"],
+    ] {
+        assert!(!run(bad).status.success(), "{bad:?} accepted");
+    }
+
+    // 자동 업데이트: 범위 · 시각
+    for bad in [
+        ["maybe", "security", "0", "04:00", "1"],
+        ["on", "everything", "0", "04:00", "1"],
+        ["on", "security", "0", "24:00", "1"],
+        ["on", "security", "0", "4:00", "1"],
+        ["on", "security", "2", "04:00", "1"],
+    ] {
+        let mut a = vec!["autoupdate-set"];
+        a.extend(bad);
+        assert!(!run(&a).status.success(), "{bad:?} accepted");
+    }
+    assert!(
+        run(&["autoupdate-set", "on", "security", "1", "03:15", "1"])
+            .status
+            .success()
+    );
+    let s = std::fs::read_to_string(tmp.join("52rpanel-unattended")).unwrap();
+    assert!(
+        s.contains("Automatic-Reboot \"true\";") && s.contains("Reboot-Time \"03:15\";"),
+        "{s}"
+    );
+    assert!(
+        !s.contains("-updates"),
+        "security scope must not add -updates: {s}"
+    );
+    let p = std::fs::read_to_string(tmp.join("20auto-upgrades")).unwrap();
+    assert!(
+        p.contains("APT::Periodic::Unattended-Upgrade \"1\";"),
+        "{p}"
+    );
+
+    // 바이러스 검사: 대상 · 예약 · 격리 번호
+    for bad in [
+        &["av-scan", "../etc"][..],
+        &["av-scan", "all", "root"],
+        &["av-scan-run", "all"],
+        &["av-schedule", "hourly"],
+        &["av-schedule", "daily", "25:00"],
+        &["av-quarantine", "x", "/etc/passwd"],
+        &["av-quarantine", "1", "/etc/passwd"],
+        &["av-restore", "../../etc/passwd"],
+        &["av-delete", "20261113000306-48A66A0B"],
+    ] {
+        assert!(!run(bad).status.success(), "{bad:?} accepted");
+    }
+
+    // 패널 실제 IP: 프록시 하나만, 모든 주소 금지
+    for bad in [
+        "",
+        "0.0.0.0/0",
+        "::/0",
+        "1.2.3.4;",
+        "10.0.0.10 real_ip_header X",
+    ] {
+        assert!(
+            !run(&["panel-realip", bad]).status.success(),
+            "{bad} accepted"
+        );
+    }
+    assert!(run(&["panel-realip", "10.0.0.10"]).status.success());
+    let s = std::fs::read_to_string(tmp.join("realip.conf")).unwrap();
+    assert!(
+        s.contains("set_real_ip_from 10.0.0.10;\nreal_ip_header X-Forwarded-For;"),
+        "{s}"
+    );
+    assert!(run(&["panel-realip", "none"]).status.success());
+    assert!(!tmp.join("realip.conf").exists());
+    let _ = std::fs::remove_dir_all(&tmp);
+}

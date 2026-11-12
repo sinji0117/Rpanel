@@ -554,6 +554,40 @@ pub async fn check(
         ));
     }
 
+    // 바이러스 검사 (ClamAV) — 설치했을 때만 점검 항목으로
+    if let Some(av) = crate::routes::protect::av_summary(&state).await {
+        if av["installed"] == true {
+            let now = twofa::now_unix() as i64;
+            let last = &av["last"];
+            let fin = last["finished"].as_i64();
+            let stale = fin.is_none_or(|f| now - f > 8 * 24 * 3600);
+            let level = if last["status"] == "infected"
+                && av["found"]
+                    .as_array()
+                    .is_some_and(|a| a.iter().any(|f| f["exists"] == true))
+            {
+                "fail"
+            } else if !av["db_ready"].as_bool().unwrap_or(false) || stale {
+                "warn"
+            } else {
+                "ok"
+            };
+            items.push(item(
+                "antivirus",
+                level,
+                json!({
+                    "status": last["status"],
+                    "infected": last["infected"],
+                    "finished": fin,
+                    "db_ready": av["db_ready"],
+                    "schedule": av["schedule"]["when"],
+                }),
+            ));
+        } else {
+            items.push(item("antivirus", "info", json!({ "status": "missing" })));
+        }
+    }
+
     // 패널 접속 허용 IP
     let allow: Option<String> =
         sqlx::query_scalar("SELECT v FROM panel_settings WHERE k = 'panel_access'")

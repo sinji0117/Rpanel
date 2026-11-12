@@ -30,6 +30,10 @@ export function createMockBackend({ needsSetup = false } = {}) {
     panelDomain: null,
     terminal: { root: false, twofa: false, opened: [] },
     panelAllow: [],
+    f2b: { installed: false, active: false, settings: { bantime: 3600, findtime: 600, maxretry: 5, recidive: true, ignore: [] }, bans: [] },
+    au: { installed: true, enabled: false, scope: 'security', reboot: false, reboot_time: '04:00', remove_unused: true, running: false },
+    av: { installed: false, running: false, last: null, found: [], quarantine: [], schedule: { when: 'off', time: '03:30' } },
+    realipProxy: null,
     // 2단계 인증 (인증 앱 코드는 항상 123456 으로 가정)
     totp: { enabled: false, recovery: [] },
     require2fa: false,
@@ -278,6 +282,100 @@ export function createMockBackend({ needsSetup = false } = {}) {
     if (path === '/security/firewall/enable' || path === '/security/firewall/disable') {
       db.firewall.active = path.endsWith('enable')
       return json(route, 200, fwView())
+    }
+    // ── 서버 보호 ──
+    const f2bView = () => ({
+      installed: db.f2b.installed,
+      active: db.f2b.active,
+      enabled: db.f2b.active,
+      managed: db.f2b.installed,
+      version: db.f2b.installed ? '1.0.2' : '',
+      ssh_port: '22',
+      settings: db.f2b.settings,
+      auto_ignore: ['203.0.113.9'],
+      jails: db.f2b.active ? [{ name: 'sshd', failed: 1, failed_total: 40, banned: db.f2b.bans.length, banned_total: 12 }] : [],
+      bans: db.f2b.active ? db.f2b.bans.map((ip) => ({ jail: 'sshd', ip })) : [],
+    })
+    if (path === '/security/fail2ban' && method === 'GET') return json(route, 200, f2bView())
+    if (path === '/security/fail2ban' && method === 'PUT') {
+      const { enabled, ...settings } = body
+      if (enabled && !db.f2b.installed) db.f2b = { ...db.f2b, installed: true, bans: ['198.51.100.7'] }
+      db.f2b.active = enabled
+      db.f2b.settings = settings
+      return json(route, 200, f2bView())
+    }
+    if (path === '/security/fail2ban/unban' && method === 'POST') {
+      db.f2b.bans = db.f2b.bans.filter((x) => x !== body.ip)
+      return json(route, 200, f2bView())
+    }
+    if (path === '/security/fail2ban/ban' && method === 'POST') {
+      if (body.ip === '203.0.113.9') return json(route, 400, { error: 'bad_request', message: '지금 접속한 IP 203.0.113.9 는 막을 수 없습니다' })
+      db.f2b.bans.push(body.ip)
+      return json(route, 200, f2bView())
+    }
+    const auView = () => ({ ...db.au, managed: true, reboot_required: false, reboot_pkgs: [], last_run: '', last_result: '', pending: 3, pending_security: 1 })
+    if (path === '/security/updates' && method === 'GET') return json(route, 200, auView())
+    if (path === '/security/updates' && method === 'PUT') {
+      Object.assign(db.au, body)
+      return json(route, 200, auView())
+    }
+    if (path === '/security/updates/run' && method === 'POST') return json(route, 200, auView())
+    if (path === '/security/updates/log') return json(route, 200, { log: '2026-11-13 06:10:01,000 INFO No packages found that can be upgraded unattended' })
+    const avView = () => ({
+      installed: db.av.installed,
+      version: db.av.installed ? '1.4.3' : '',
+      freshclam: db.av.installed,
+      db_ready: db.av.installed,
+      db_time: Math.floor(Date.now() / 1000) - 3600,
+      mem_mb: 3900,
+      swap_mb: 0,
+      running: db.av.running,
+      schedule: db.av.schedule,
+      last: db.av.last,
+      found: db.av.found,
+      quarantine: db.av.quarantine,
+      history: db.av.last ? [{ finished: db.av.last.finished, target: 'all', status: db.av.last.status, infected: db.av.last.infected, scanned: db.av.last.scanned }] : [],
+      sites: [{ slug: 'example-api', name: 'Example API' }],
+    })
+    if (path === '/security/antivirus') return json(route, 200, avView())
+    if (path === '/security/antivirus/install' && method === 'POST') {
+      db.av.installed = true
+      return json(route, 200, avView())
+    }
+    if (path === '/security/antivirus/scan' && method === 'POST') {
+      // 검사는 바로 끝난 것으로 (웹셸 1개)
+      const t = Math.floor(Date.now() / 1000)
+      db.av.last = { status: 'infected', target: body.target, started: t, finished: t, infected: 1, scanned: 842, data: '12.5 MiB', errors: 0, by: 'panel' }
+      db.av.found = [{ n: 1, exists: true, sig: 'Php.Webshell.Generic', path: '/home/example/htdocs/up.php' }]
+      return json(route, 200, avView())
+    }
+    if (path === '/security/antivirus/quarantine' && method === 'POST') {
+      const f = db.av.found.find((x) => x.n === body.n && x.path === body.path)
+      if (!f) return json(route, 400, { error: 'bad_request', message: '목록이 바뀌었습니다 (새로고침하세요)' })
+      f.exists = false
+      db.av.quarantine.unshift({ id: '20261113000306-48a66a0b', at: Math.floor(Date.now() / 1000), sig: f.sig, path: f.path })
+      return json(route, 200, avView())
+    }
+    if (path === '/security/antivirus/restore' && method === 'POST') {
+      const q = db.av.quarantine.find((x) => x.id === body.id)
+      db.av.quarantine = db.av.quarantine.filter((x) => x.id !== body.id)
+      const f = db.av.found.find((x) => x.path === q?.path)
+      if (f) f.exists = true
+      return json(route, 200, avView())
+    }
+    if (path === '/security/antivirus/delete' && method === 'POST') {
+      db.av.quarantine = db.av.quarantine.filter((x) => x.id !== body.id)
+      return json(route, 200, avView())
+    }
+    if (path === '/security/antivirus/schedule' && method === 'PUT') {
+      db.av.schedule = { when: body.when, time: body.time }
+      return json(route, 200, avView())
+    }
+    if (path === '/security/antivirus/cancel' || path === '/security/antivirus/update-db') return json(route, 200, avView())
+    if (path === '/security/realip') {
+      if (method === 'PUT') db.realipProxy = body.proxy || null
+      const seen = db.realipProxy ? '203.0.113.9' : '10.0.0.10'
+      return json(route, 200, { proxy: db.realipProxy, seen_ip: seen, seen_private: !db.realipProxy, forwarded: db.realipProxy ? null : '203.0.113.9', added_allow: null })
     }
     if (path === '/security/logins')
       return json(route, 200, {

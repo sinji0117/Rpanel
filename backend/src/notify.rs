@@ -33,6 +33,7 @@ pub const EVENTS: &[(&str, &str, bool)] = &[
     ),
     ("login_blocked", "로그인 시도 제한에 걸림", true),
     ("cert_expiry", "SSL 인증서 만료 임박", true),
+    ("malware", "바이러스 검사에서 감염 파일 발견", true),
 ];
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]

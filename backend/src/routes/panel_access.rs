@@ -64,7 +64,7 @@ pub fn contains(cidr: &str, ip: IpAddr) -> bool {
     }
 }
 
-async fn load(state: &AppState) -> AppResult<Vec<String>> {
+pub(crate) async fn load(state: &AppState) -> AppResult<Vec<String>> {
     let v: Option<String> = sqlx::query_scalar("SELECT v FROM panel_settings WHERE k = ?")
         .bind(KEY)
         .fetch_optional(&state.db)
@@ -75,6 +75,27 @@ async fn load(state: &AppState) -> AppResult<Vec<String>> {
         .into_iter()
         .filter_map(|x| x.as_str().map(String::from))
         .collect())
+}
+
+/// 허용 목록을 Nginx 에 적용하고 저장 → helper 에 넘긴 인자 ("any" 또는 "a,b")
+pub(crate) async fn apply(state: &AppState, allow: &[String]) -> AppResult<String> {
+    let arg = if allow.is_empty() {
+        "any".to_string()
+    } else {
+        allow.join(",")
+    };
+    let log = LogSink::capture();
+    helper::call(state, &["panel-access", &arg], &log)
+        .await
+        .map_err(|e| AppError::bad(format!("접속 IP 적용 실패: {e}")))?;
+    sqlx::query(
+        "INSERT INTO panel_settings (k, v) VALUES (?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v)",
+    )
+    .bind(KEY)
+    .bind(json!({ "allow": allow }).to_string())
+    .execute(&state.db)
+    .await?;
+    Ok(arg)
 }
 
 /// GET /api/system/panel-access
@@ -137,22 +158,7 @@ pub async fn set(
             }
         }
     }
-    let arg = if allow.is_empty() {
-        "any".to_string()
-    } else {
-        allow.join(",")
-    };
-    let log = LogSink::capture();
-    helper::call(&state, &["panel-access", &arg], &log)
-        .await
-        .map_err(|e| AppError::bad(format!("접속 IP 적용 실패: {e}")))?;
-    sqlx::query(
-        "INSERT INTO panel_settings (k, v) VALUES (?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v)",
-    )
-    .bind(KEY)
-    .bind(json!({ "allow": allow }).to_string())
-    .execute(&state.db)
-    .await?;
+    let arg = apply(&state, &allow).await?;
     audit::log(&state, Some(user.id), "panel.access", &arg, &ip).await;
     crate::notify::emit(
         &state,

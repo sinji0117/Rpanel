@@ -1076,6 +1076,7 @@ panel_domain_conf() {
 
     client_max_body_size 2m;
 
+    include /etc/nginx/rpanel-panel-realip.con[f];
     include /etc/nginx/rpanel-panel-allow.con[f];
 
     location ^~ /api/hooks/ {
@@ -1573,6 +1574,584 @@ security_scan() {
   else
     echo fail2ban=missing
   fi
+}
+
+# ───────────────────────── 서버 보호: fail2ban · 자동 보안 업데이트 · 바이러스 검사 ─────────────────────────
+# 보안 메뉴의 스위치 하나로 설치·설정합니다. 설정 파일은 모두 rpanel 이 관리하는 파일 하나씩만 씁니다.
+
+# apt 가 다른 작업(자동 업데이트 등) 중이면 최대 5분 기다림 · 패키지를 못 찾으면 목록을 새로 받고 다시
+prot_apt_install() {
+  local o=(-o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confold -o Dpkg::Options::=--force-confdef)
+  if ! DEBIAN_FRONTEND=noninteractive apt-get install -y -q "${o[@]}" "$@" >&2; then
+    DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 update -q >&2 || die "apt-get update 실패"
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -q "${o[@]}" "$@" >&2 || die "$* 설치 실패"
+  fi
+}
+
+valid_int_range() {
+  local v="$1" lo="$2" hi="$3" what="$4"
+  [[ "$v" =~ ^[0-9]{1,9}$ ]] && (( 10#$v >= lo && 10#$v <= hi )) || die "$what 은(는) $lo~$hi 사이 숫자여야 합니다: '$v'"
+}
+
+valid_hhmm() {
+  [[ "${1:-}" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || die "시각은 04:00 처럼 HH:MM 으로 넣으세요: '${1:-}'"
+}
+
+# ── fail2ban ──
+
+F2B_CONF="${RPANEL_TEST_F2B_CONF:-/etc/fail2ban/jail.d/rpanel.local}"
+F2B_JAILS="sshd recidive"
+
+# CIDR 목록(쉼표) 또는 none → 공백으로 이은 목록
+f2b_ignore_list() {
+  local list="$1" c out=""
+  [[ "$list" == none || -z "$list" ]] && return 0
+  (( ${#list} <= 2000 )) || die "목록이 너무 깁니다"
+  [[ "$list" =~ ^[0-9a-fA-F.:/,]+$ ]] || die "잘못된 IP 목록: $list"
+  for c in ${list//,/ }; do valid_cidr "$c"; out+=" $c"; done
+  echo "${out# }"
+}
+
+# f2b-conf <bantime> <findtime> <maxretry> <recidive 0|1> <ignore CIDR,…|none> → 설정 파일 내용
+f2b_conf() {
+  local ban="$1" find="$2" retry="$3" rec="$4" ign
+  valid_int_range "$ban" 60 31536000 "차단 시간(초)"
+  valid_int_range "$find" 60 86400 "감시 시간(초)"
+  valid_int_range "$retry" 1 100 "허용 실패 횟수"
+  [[ "$rec" == 0 || "$rec" == 1 ]] || die "recidive 는 0 또는 1"
+  ign="$(f2b_ignore_list "${5:-none}")"
+  cat <<EOF
+$MARK — fail2ban 설정 (보안 › fail2ban 에서 바꿉니다)
+[DEFAULT]
+bantime  = $((10#$ban))
+findtime = $((10#$find))
+maxretry = $((10#$retry))
+ignoreip = 127.0.0.1/8 ::1${ign:+ $ign}
+
+[sshd]
+enabled = true
+port    = $(ssh_port)
+backend = systemd
+
+[recidive]
+enabled  = $([[ $rec == 1 ]] && echo true || echo false)
+backend  = auto
+logpath  = /var/log/fail2ban.log
+banaction = %(banaction_allports)s
+bantime  = 604800
+findtime = 86400
+maxretry = 3
+EOF
+}
+
+f2b_installed() { command -v fail2ban-client >/dev/null; }
+
+# fail2ban-client status <jail> 에서 숫자·목록 뽑기
+f2b_jail_lines() {
+  local j="$1" st
+  st="$(fail2ban-client status "$j" 2>/dev/null)" || return 0
+  echo "jail=$j"
+  echo "jail.$j.failed=$(sed -nE 's/.*Currently failed:\s*([0-9]+).*/\1/p' <<<"$st" | head -n1)"
+  echo "jail.$j.failed_total=$(sed -nE 's/.*Total failed:\s*([0-9]+).*/\1/p' <<<"$st" | head -n1)"
+  echo "jail.$j.banned=$(sed -nE 's/.*Currently banned:\s*([0-9]+).*/\1/p' <<<"$st" | head -n1)"
+  echo "jail.$j.banned_total=$(sed -nE 's/.*Total banned:\s*([0-9]+).*/\1/p' <<<"$st" | head -n1)"
+  local ip
+  for ip in $(sed -nE 's/.*Banned IP list:\s*(.*)$/\1/p' <<<"$st" | head -n1); do
+    [[ "$ip" =~ ^[0-9a-fA-F.:]+$ ]] && echo "ban=$j $ip"
+  done | head -n 500
+}
+
+f2b_status() {
+  if ! f2b_installed; then echo installed=0; return 0; fi
+  echo installed=1
+  echo "version=$(fail2ban-client --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -n1)"
+  if systemctl is-active --quiet fail2ban; then echo active=1; else echo active=0; fi
+  if systemctl is-enabled --quiet fail2ban 2>/dev/null; then echo enabled=1; else echo enabled=0; fi
+  echo "ssh_port=$(ssh_port)"
+  if [[ -f "$F2B_CONF" ]] && head -n1 "$F2B_CONF" | grep -q "^$MARK"; then
+    echo managed=1
+    sed -nE 's/^(bantime|findtime|maxretry|ignoreip)\s*=\s*(.*)$/conf.\1=\2/p' "$F2B_CONF" | head -n4
+    echo "conf.recidive=$(awk '/^\[recidive\]/{r=1} r && /^enabled/{print ($3=="true")?1:0; exit}' "$F2B_CONF")"
+  else
+    echo managed=0
+  fi
+  if systemctl is-active --quiet fail2ban; then
+    local j; for j in $F2B_JAILS; do f2b_jail_lines "$j"; done
+  fi
+}
+
+# f2b-enable <bantime> <findtime> <maxretry> <recidive> <ignore|none> — 없으면 설치, 설정 쓰고 켬
+f2b_enable() {
+  local tmp backup=""
+  tmp="$(mktemp)"; f2b_conf "$@" > "$tmp"
+  if [[ -n "${RPANEL_TEST_F2B_CONF:-}" ]]; then install -m 0644 "$tmp" "$F2B_CONF"; rm -f "$tmp"; return 0; fi
+  if ! f2b_installed; then
+    echo "▶ fail2ban 설치" >&2
+    prot_apt_install fail2ban
+  fi
+  # Ubuntu 24.04: 기록을 journal 에서 읽는 데 필요 (보통 함께 설치됨)
+  dpkg -s python3-systemd >/dev/null 2>&1 || prot_apt_install python3-systemd
+  install -d -m 0755 /etc/fail2ban/jail.d
+  [[ -f "$F2B_CONF" ]] && { backup="$(mktemp)"; cp -p "$F2B_CONF" "$backup"; }
+  install -m 0644 -o root -g root "$tmp" "$F2B_CONF"; rm -f "$tmp"
+  if ! fail2ban-client -t >/dev/null 2>&1; then
+    local err; err="$(fail2ban-client -t 2>&1 | tail -n 3)"
+    if [[ -n "$backup" ]]; then mv "$backup" "$F2B_CONF"; else rm -f "$F2B_CONF"; fi
+    die "fail2ban 설정 확인 실패 — 되돌렸습니다: $err"
+  fi
+  rm -f "$backup"
+  systemctl enable fail2ban >/dev/null 2>&1 || true
+  if systemctl is-active --quiet fail2ban; then
+    fail2ban-client reload >/dev/null || systemctl restart fail2ban
+  else
+    systemctl start fail2ban || die "fail2ban 을 시작하지 못했습니다 (journalctl -u fail2ban)"
+  fi
+  for _ in $(seq 1 20); do fail2ban-client ping >/dev/null 2>&1 && break; sleep 0.5; done
+  echo "OK fail2ban"
+}
+
+f2b_disable() {
+  f2b_installed || die "fail2ban 이 설치되어 있지 않습니다"
+  systemctl disable --now fail2ban >/dev/null 2>&1 || true
+  echo "OK fail2ban off"
+}
+
+f2b_ip() {
+  local ip="$1"
+  [[ "$ip" =~ ^[0-9a-fA-F.:]{2,39}$ && "$ip" != */* ]] || die "잘못된 IP: $ip"
+  valid_cidr "$ip"
+}
+
+# f2b-unban <ip> — 모든 감시 항목에서 풀기
+f2b_unban() {
+  f2b_ip "${1:-}"
+  f2b_installed || die "fail2ban 이 설치되어 있지 않습니다"
+  fail2ban-client unban "$1" >/dev/null || die "차단을 풀지 못했습니다: $1"
+  echo "OK unban $1"
+}
+
+# f2b-ban <sshd|recidive> <ip>
+f2b_ban() {
+  local j="${1:-}" ip="${2:-}"
+  [[ " $F2B_JAILS " == *" $j "* ]] || die "잘못된 감시 항목: $j"
+  f2b_ip "$ip"
+  case "$ip" in 127.*|::1|0.0.0.0) die "이 주소는 막을 수 없습니다: $ip" ;; esac
+  f2b_installed || die "fail2ban 이 설치되어 있지 않습니다"
+  fail2ban-client set "$j" banip "$ip" >/dev/null || die "차단하지 못했습니다 ($j 가 꺼져 있을 수 있습니다)"
+  echo "OK ban $j $ip"
+}
+
+# ── 자동 보안 업데이트 (unattended-upgrades) ──
+
+AU_PERIODIC="${RPANEL_TEST_AU_DIR:-/etc/apt/apt.conf.d}/20auto-upgrades"
+AU_CONF="${RPANEL_TEST_AU_DIR:-/etc/apt/apt.conf.d}/52rpanel-unattended"
+AU_LOG=/var/log/unattended-upgrades/unattended-upgrades.log
+AU_UNIT=rpanel-autoupdate-now
+
+# au-conf <security|all> <reboot 0|1> <HH:MM> <remove 0|1>
+au_conf() {
+  local scope="$1" reboot="$2" at="$3" rm_unused="$4"
+  [[ "$scope" == security || "$scope" == all ]] || die "범위는 security 또는 all"
+  [[ "$reboot" == 0 || "$reboot" == 1 ]] || die "reboot 는 0 또는 1"
+  valid_hhmm "$at"
+  [[ "$rm_unused" == 0 || "$rm_unused" == 1 ]] || die "remove 는 0 또는 1"
+  tf() { [[ $1 == 1 ]] && echo true || echo false; }
+  echo "// managed by rpanel — 자동 업데이트 (보안 › 자동 업데이트 에서 바꿉니다)"
+  echo "// rpanel-scope: $scope"
+  echo "Unattended-Upgrade::Automatic-Reboot \"$(tf "$reboot")\";"
+  echo "Unattended-Upgrade::Automatic-Reboot-WithUsers \"true\";"
+  echo "Unattended-Upgrade::Automatic-Reboot-Time \"$at\";"
+  echo "Unattended-Upgrade::Remove-Unused-Dependencies \"$(tf "$rm_unused")\";"
+  echo "Unattended-Upgrade::Remove-Unused-Kernel-Packages \"true\";"
+  if [[ $scope == all ]]; then
+    # 보안 업데이트(기본)에 Ubuntu 일반 업데이트를 더함 — MariaDB·MongoDB·Redis 등 외부 저장소는 넣지 않음
+    echo 'Unattended-Upgrade::Allowed-Origins:: "${distro_id}:${distro_codename}-updates";'
+  fi
+}
+
+au_installed() { dpkg -s unattended-upgrades >/dev/null 2>&1; }
+
+au_status() {
+  if au_installed; then echo installed=1; else echo installed=0; fi
+  local dump; dump="$(apt-config dump 2>/dev/null || true)"
+  if grep -qE '^APT::Periodic::Unattended-Upgrade "1"' <<<"$dump"; then echo enabled=1; else echo enabled=0; fi
+  if [[ -f "$AU_CONF" ]] && head -n1 "$AU_CONF" | grep -q '^// managed by rpanel'; then
+    echo managed=1
+    echo "scope=$(sed -nE 's#^// rpanel-scope: (security|all)$#\1#p' "$AU_CONF" | head -n1)"
+  else
+    echo managed=0
+    if grep -q -- '-updates";' <<<"$(grep -A20 '^Unattended-Upgrade::Allowed-Origins' <<<"$dump")"; then echo scope=all; else echo scope=security; fi
+  fi
+  echo "reboot=$(sed -nE 's/^Unattended-Upgrade::Automatic-Reboot "(true|false)";$/\1/p' <<<"$dump" | head -n1)"
+  echo "reboot_time=$(sed -nE 's/^Unattended-Upgrade::Automatic-Reboot-Time "([0-9:]+)";$/\1/p' <<<"$dump" | head -n1)"
+  echo "remove_unused=$(sed -nE 's/^Unattended-Upgrade::Remove-Unused-Dependencies "(true|false)";$/\1/p' <<<"$dump" | head -n1)"
+  [[ -f /var/run/reboot-required ]] && echo reboot_required=1 || echo reboot_required=0
+  if [[ -f /var/run/reboot-required.pkgs ]]; then echo "reboot_pkgs=$(sort -u /var/run/reboot-required.pkgs | head -n 20 | tr '\n' ' ')"; fi
+  if systemctl is-active --quiet "$AU_UNIT" 2>/dev/null || pgrep -f '/usr/bin/unattended-upgrade' >/dev/null 2>&1; then echo running=1; else echo running=0; fi
+  if [[ -f "$AU_LOG" ]]; then
+    echo "log_mtime=$(stat -c %Y "$AU_LOG")"
+    # 마지막 실행 시각 (로그 줄 맨 앞 "2026-11-12 06:12:01,123")
+    echo "last_run=$(grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]{8}' "$AU_LOG" | tail -n1 | cut -c1-19)"
+    echo "last_upgraded=$(grep -E 'Packages that will be upgraded:|All upgrades installed|No packages found that can be upgraded' "$AU_LOG" | tail -n1 | sed -E 's/^[0-9-]+ [0-9:,]+ [A-Z]+ //' | cut -c1-400)"
+  fi
+  # 지금 받을 수 있는 업데이트 수 (전체;보안)
+  if [[ -x /usr/lib/update-notifier/apt-check ]]; then
+    local c; c="$(timeout 30 /usr/lib/update-notifier/apt-check 2>&1 >/dev/null | tail -n1)" || true
+    [[ "$c" =~ ^([0-9]+)\;([0-9]+)$ ]] && { echo "pending=${BASH_REMATCH[1]}"; echo "pending_security=${BASH_REMATCH[2]}"; }
+  fi
+}
+
+# autoupdate-set <on|off> <security|all> <reboot 0|1> <HH:MM> <remove 0|1>
+au_set() {
+  local on="$1"; shift
+  [[ "$on" == on || "$on" == off ]] || die "on 또는 off"
+  local tmp; tmp="$(mktemp)"; au_conf "$@" > "$tmp"
+  if [[ -z "${RPANEL_TEST_AU_DIR:-}" && "$on" == on ]] && ! au_installed; then
+    echo "▶ unattended-upgrades 설치" >&2
+    prot_apt_install unattended-upgrades
+  fi
+  install -m 0644 "$tmp" "$AU_CONF"; rm -f "$tmp"
+  local v=0; [[ $on == on ]] && v=1
+  tmp="$(mktemp)"
+  {
+    echo "// managed by rpanel — 자동 업데이트 켜기·끄기 (dpkg-reconfigure unattended-upgrades 와 같은 파일)"
+    echo "APT::Periodic::Update-Package-Lists \"$v\";"
+    echo "APT::Periodic::Unattended-Upgrade \"$v\";"
+    echo "APT::Periodic::AutocleanInterval \"7\";"
+  } > "$tmp"
+  install -m 0644 "$tmp" "$AU_PERIODIC"; rm -f "$tmp"
+  [[ -n "${RPANEL_TEST_AU_DIR:-}" ]] && return 0
+  if [[ $on == on ]]; then
+    systemctl enable --now apt-daily.timer apt-daily-upgrade.timer >/dev/null 2>&1 || true
+    # 설정 문법 확인 (틀리면 apt 가 모두 멈추므로 바로 되돌림)
+    if ! apt-config dump >/dev/null 2>&1; then rm -f "$AU_CONF"; die "apt 설정 확인 실패 — 되돌렸습니다"; fi
+  fi
+  echo "OK autoupdate $on"
+}
+
+# 지금 한 번 실행 (패키지 목록 받기 → 업데이트) — 뒤에서 돌고 상태는 autoupdate-status
+au_run() {
+  au_installed || die "unattended-upgrades 가 설치되어 있지 않습니다 (먼저 켜세요)"
+  systemctl is-active --quiet "$AU_UNIT" 2>/dev/null && die "이미 실행 중입니다"
+  systemctl reset-failed "$AU_UNIT" >/dev/null 2>&1 || true
+  systemd-run --quiet --unit="$AU_UNIT" --collect -p Nice=10 -p IOSchedulingClass=idle \
+    /bin/sh -c 'apt-get -o DPkg::Lock::Timeout=600 update -q && unattended-upgrade -v' \
+    || die "실행하지 못했습니다"
+  echo "OK started"
+}
+
+au_log() {
+  local n="${1:-200}"
+  [[ "$n" =~ ^[0-9]{1,4}$ ]] && (( n >= 1 && n <= 2000 )) || die "lines must be 1..2000"
+  if systemctl is-active --quiet "$AU_UNIT" 2>/dev/null; then
+    journalctl -u "$AU_UNIT" -n "$n" --no-pager -o cat 2>/dev/null || true
+  elif [[ -f "$AU_LOG" ]]; then
+    tail -n "$n" "$AU_LOG"
+  fi
+}
+
+# ── 바이러스 검사 (ClamAV) ──
+# 검사는 필요할 때만 clamscan 으로 (상주 clamd 없음 → 평소 메모리 0). 서명은 clamav-freshclam 이 하루 여러 번 받음.
+# 검사는 systemd-run 유닛(rpanel-avscan) 으로 뒤에서 돌고, 결과·격리 파일은 /var/lib/rpanel/av 에 둡니다.
+
+AV="${RPANEL_TEST_AV:-$DATA/av}"
+AV_Q="$AV/quarantine"
+AV_UNIT=rpanel-avscan
+AV_TIMER=/etc/systemd/system/rpanel-avscan-scheduled.timer
+AV_TSVC=/etc/systemd/system/rpanel-avscan-scheduled.service
+AV_DB=/var/lib/clamav
+
+av_installed() { command -v clamscan >/dev/null; }
+
+# 패널 서비스의 격리(ProtectHome · PrivateTmp) 안에서 불렸으면, 같은 명령을 격리 밖에서 다시 실행
+# (sudo 로 부른 helper 는 /home · /tmp 가 비어 보여 사이트 파일을 옮길 수 없음)
+run_outside() {
+  [[ -z "${RPANEL_OUTSIDE:-}" && -z "${RPANEL_TEST_AV:-}" ]] || return 0
+  local me init
+  me="$(readlink /proc/self/ns/mnt 2>/dev/null)" || return 0
+  init="$(readlink /proc/1/ns/mnt 2>/dev/null)" || return 0
+  [[ -n "$me" && "$me" != "$init" ]] || return 0
+  exec systemd-run --quiet --wait --pipe --collect -E RPANEL_OUTSIDE=1 /usr/local/lib/rpanel/rpanel-helper "$@"
+}
+av_db_ready() { compgen -G "$AV_DB/main.c[vl]d" >/dev/null && compgen -G "$AV_DB/daily.c[vl]d" >/dev/null; }
+
+# 검사 대상 → 경로들 (all: 모든 사이트·앱·임시 폴더)
+av_targets() {
+  local t="$1" root user
+  if [[ "$t" == all ]]; then
+    local p; for p in /home "$DATA/apps" "$DATA/www" /tmp /var/tmp /dev/shm; do [[ -d $p ]] && echo "$p"; done
+    return 0
+  fi
+  valid_slug "$t"
+  root="$(site_root_of "$t")"; user="$(site_user_of "$t")"
+  if [[ -n "$user" && -d "/home/$user" ]]; then echo "/home/$user"; fi
+  [[ -d "$DATA/apps/$t" ]] && echo "$DATA/apps/$t"
+  [[ -d "$DATA/www/$t" ]] && echo "$DATA/www/$t"
+  [[ -n "$root" && -d "$root" && "$root" != /home/"$user"* ]] && echo "$root"
+  return 0
+}
+
+av_state_set() {
+  local tmp; tmp="$(mktemp "$AV/.state.XXXX")"
+  printf '%s\n' "$@" > "$tmp"; mv -f "$tmp" "$AV/state"
+}
+
+av_status() {
+  if av_installed; then echo installed=1; else echo installed=0; fi
+  echo "mem_mb=$(awk '/^MemTotal:/{print int($2/1024)}' /proc/meminfo)"
+  echo "swap_mb=$(awk '/^SwapTotal:/{print int($2/1024)}' /proc/meminfo)"
+  if av_installed; then
+    echo "version=$(clamscan --version 2>/dev/null | sed -nE 's#^ClamAV ([0-9.]+).*#\1#p')"
+    if systemctl is-active --quiet clamav-freshclam; then echo freshclam=1; else echo freshclam=0; fi
+    if av_db_ready; then
+      echo db_ready=1
+      local f; f="$(ls -t "$AV_DB"/daily.c[vl]d 2>/dev/null | head -n1)"
+      [[ -n "$f" ]] && echo "db_time=$(stat -c %Y "$f")"
+    else
+      echo db_ready=0
+    fi
+  fi
+  if systemctl is-active --quiet "$AV_UNIT" 2>/dev/null; then echo running=1; else echo running=0; fi
+  if [[ -f $AV_TIMER ]] && systemctl is-enabled --quiet rpanel-avscan-scheduled.timer 2>/dev/null; then
+    echo "schedule=$(sed -nE 's/^# rpanel-schedule: (daily|weekly) ([0-9:]{5})$/\1 \2/p' "$AV_TIMER" | head -n1)"
+  else
+    echo "schedule=off"
+  fi
+  [[ -f "$AV/state" ]] && sed -nE 's/^(started|finished|target|status|infected|scanned|data_mb|errors|by)=(.*)$/last.\1=\2/p' "$AV/state"
+  # 감염 파일 (마지막 검사) — found=<번호>\t<지금 있음 0|1>\t<서명>\t<경로>
+  if [[ -f "$AV/found" ]]; then
+    local n=0 path sig
+    while IFS=$'\t' read -r sig path; do
+      n=$((n + 1)); (( n <= 500 )) || break
+      if [[ -e "$path" ]]; then echo "found=$n"$'\t'"1"$'\t'"$sig"$'\t'"$path"; else echo "found=$n"$'\t'"0"$'\t'"$sig"$'\t'"$path"; fi
+    done < "$AV/found"
+  fi
+  # 격리함 — q=<id>\t<시각>\t<서명>\t<원래 경로>
+  [[ -f "$AV_Q/index" ]] && awk -F'\t' 'NF>=4 {print "q=" $1 "\t" $2 "\t" $3 "\t" $4}' "$AV_Q/index" | tail -n 500
+  # 지난 검사 — hist=<끝난 시각>\t<대상>\t<결과>\t<감염 수>\t<파일 수>
+  [[ -f "$AV/history" ]] && tail -n 20 "$AV/history" | sed 's/^/hist=/'
+  return 0
+}
+
+av_install() {
+  if [[ -z "${RPANEL_TEST_AV:-}" ]]; then
+    echo "▶ ClamAV 설치" >&2
+    prot_apt_install clamav clamav-freshclam
+    systemctl enable --now clamav-freshclam >/dev/null 2>&1 || true
+  fi
+  install -d -m 0700 -o root -g root "$AV" "$AV_Q"
+  echo "OK clamav"
+}
+
+# av-scan <all|slug> [by] — 뒤에서 검사 시작
+av_scan() {
+  local target="${1:-}" by="${2:-panel}"
+  [[ "$target" == all ]] || valid_slug "$target"
+  [[ "$by" =~ ^(panel|schedule)$ ]] || die "invalid caller"
+  av_installed || die "ClamAV 가 설치되어 있지 않습니다"
+  av_db_ready || die "바이러스 서명을 아직 받는 중입니다. 몇 분 뒤 다시 하세요 (서명 업데이트 상태 확인)"
+  systemctl is-active --quiet "$AV_UNIT" 2>/dev/null && die "이미 검사 중입니다"
+  install -d -m 0700 -o root -g root "$AV" "$AV_Q"
+  systemctl reset-failed "$AV_UNIT" >/dev/null 2>&1 || true
+  systemd-run --quiet --unit="$AV_UNIT" --collect \
+    -p Nice=19 -p IOSchedulingClass=idle -p CPUQuota=80% -p MemoryMax=3G \
+    /usr/local/lib/rpanel/rpanel-helper av-scan-run "$target" "$by" \
+    || die "검사를 시작하지 못했습니다"
+  echo "OK started $target"
+}
+
+# (rpanel-avscan 유닛 안에서) 실제 검사
+av_scan_run() {
+  local target="$1" by="${2:-panel}" log="$AV/last.log" rc=0 paths=() p
+  [[ "$target" == all ]] || valid_slug "$target"
+  [[ "$by" =~ ^(panel|schedule)$ ]] || die "invalid caller"
+  mapfile -t paths < <(av_targets "$target")
+  local started; started="$(date +%s)"
+  if (( ${#paths[@]} == 0 )); then
+    av_state_set "started=$started" "finished=$started" "target=$target" "status=error" "infected=0" "scanned=0" "by=$by"
+    die "검사할 폴더가 없습니다: $target"
+  fi
+  av_state_set "started=$started" "target=$target" "status=running" "by=$by"
+  : > "$AV/found"
+  clamscan -r -i --stdout --cross-fs=yes --follow-dir-symlinks=0 --follow-file-symlinks=0 \
+    --max-filesize=100M --max-scansize=400M --exclude-dir="^$AV_Q" \
+    "${paths[@]}" > "$log" 2>&1 || rc=$?
+  # "경로: 서명 FOUND" → found (서명\t경로)
+  sed -nE 's/^(\/.*): (.+) FOUND$/\2\t\1/p' "$log" > "$AV/found" || true
+  local infected scanned data errors status finished
+  infected="$(wc -l < "$AV/found" | tr -d ' ')"
+  scanned="$(sed -nE 's/^Scanned files: ([0-9]+).*/\1/p' "$log" | tail -n1)"
+  data="$(sed -nE 's/^Data scanned: ([0-9.]+) ([KMGT]?i?B).*/\1 \2/p' "$log" | tail -n1)"
+  errors="$(grep -c 'ERROR\|WARNING' "$log" || true)"
+  finished="$(date +%s)"
+  case "$rc" in
+    0) status=clean ;;
+    1) status=infected ;;
+    *) if (( infected > 0 )); then status=infected; else status=error; fi ;;
+  esac
+  av_state_set "started=$started" "finished=$finished" "target=$target" "status=$status" \
+    "infected=$infected" "scanned=${scanned:-0}" "data_mb=${data:-}" "errors=$errors" "by=$by"
+  printf '%s\t%s\t%s\t%s\t%s\n' "$finished" "$target" "$status" "$infected" "${scanned:-0}" >> "$AV/history"
+  tail -n 200 "$AV/history" > "$AV/history.tmp" && mv -f "$AV/history.tmp" "$AV/history"
+  logger -p auth.notice -t rpanel-av "scan $target: $status (infected=$infected files=${scanned:-0})" 2>/dev/null || true
+  echo "scan $target: $status"
+}
+
+av_cancel() {
+  systemctl is-active --quiet "$AV_UNIT" 2>/dev/null || die "검사 중이 아닙니다"
+  systemctl stop "$AV_UNIT"
+  if [[ -f "$AV/state" ]]; then
+    local keep=(); mapfile -t keep < <(grep -E '^(started|target|by)=' "$AV/state" || true)
+    av_state_set "${keep[@]}" "finished=$(date +%s)" "status=cancelled"
+  fi
+  echo "OK cancelled"
+}
+
+av_update_db() {
+  av_installed || die "ClamAV 가 설치되어 있지 않습니다"
+  systemctl restart clamav-freshclam || die "서명 업데이트(clamav-freshclam)를 시작하지 못했습니다"
+  echo "OK freshclam"
+}
+
+# av-schedule <off|daily|weekly> [HH:MM]
+av_schedule() {
+  local when="${1:-}" at="${2:-03:30}"
+  [[ "$when" =~ ^(off|daily|weekly)$ ]] || die "off · daily · weekly 중 하나"
+  if [[ $when == off ]]; then
+    systemctl disable --now rpanel-avscan-scheduled.timer >/dev/null 2>&1 || true
+    rm -f "$AV_TIMER" "$AV_TSVC"; systemctl daemon-reload
+    echo "OK schedule off"; return 0
+  fi
+  valid_hhmm "$at"
+  av_installed || die "ClamAV 가 설치되어 있지 않습니다"
+  local cal="*-*-* $at:00"; [[ $when == weekly ]] && cal="Sun *-*-* $at:00"
+  cat > "$AV_TSVC" <<EOF
+$MARK
+[Unit]
+Description=Rpanel scheduled virus scan
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/rpanel/rpanel-helper av-scan all schedule
+EOF
+  cat > "$AV_TIMER" <<EOF
+$MARK
+# rpanel-schedule: $when $at
+[Unit]
+Description=Rpanel scheduled virus scan
+[Timer]
+OnCalendar=$cal
+RandomizedDelaySec=600
+Persistent=true
+[Install]
+WantedBy=timers.target
+EOF
+  chmod 0644 "$AV_TIMER" "$AV_TSVC"
+  systemctl daemon-reload
+  systemctl enable --now rpanel-avscan-scheduled.timer >/dev/null 2>&1 || die "예약을 켜지 못했습니다"
+  echo "OK schedule $when $at"
+}
+
+# av-quarantine <번호> <경로> — 마지막 검사에서 찾은 그 파일만 격리함으로 옮김 (번호와 경로가 둘 다 맞아야)
+av_quarantine() {
+  local n="${1:-}" want="${2:-}" sig path id meta
+  [[ "$n" =~ ^[0-9]{1,4}$ ]] || die "잘못된 번호: $n"
+  [[ "$want" == /* && "$want" != *$'\n'* ]] || die "잘못된 경로"
+  [[ -f "$AV/found" ]] || die "검사 결과가 없습니다"
+  systemctl is-active --quiet "$AV_UNIT" 2>/dev/null && die "검사 중에는 옮길 수 없습니다"
+  IFS=$'\t' read -r sig path < <(sed -n "$((10#$n))p" "$AV/found") || true
+  [[ -n "${path:-}" && "$path" == "$want" ]] || die "목록이 바뀌었습니다 (새로고침하세요)"
+  [[ -f "$path" && ! -L "$path" ]] || die "파일이 없습니다 (이미 옮겼거나 지웠습니다): $path"
+  install -d -m 0700 -o root -g root "$AV_Q"
+  id="$(date +%Y%m%d%H%M%S)-$(head -c4 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+  meta="$(stat -c '%u:%g:%a' "$path")"
+  mv -- "$path" "$AV_Q/$id" || die "옮기지 못했습니다"
+  chown root:root "$AV_Q/$id"; chmod 0000 "$AV_Q/$id"
+  printf '%s\t%s\t%s\t%s\t%s\n' "$id" "$(date +%s)" "$sig" "$path" "$meta" >> "$AV_Q/index"
+  logger -p auth.notice -t rpanel-av "quarantined $path ($sig) as $id" 2>/dev/null || true
+  echo "OK $id"
+}
+
+av_q_line() {
+  local id="$1"
+  [[ "$id" =~ ^[0-9]{14}-[0-9a-f]{8}$ ]] || die "잘못된 격리 번호: $id"
+  [[ -f "$AV_Q/index" ]] && awk -F'\t' -v id="$id" '$1==id {print; exit}' "$AV_Q/index"
+}
+
+av_q_drop() {
+  local id="$1" tmp; tmp="$(mktemp "$AV_Q/.index.XXXX")"
+  awk -F'\t' -v id="$id" '$1!=id' "$AV_Q/index" > "$tmp"; mv -f "$tmp" "$AV_Q/index"; chmod 0600 "$AV_Q/index"
+}
+
+# av-restore <id> — 원래 자리로 (그 자리에 다른 파일이 있으면 거부)
+av_restore() {
+  local id="${1:-}" line path meta u g m
+  line="$(av_q_line "$id")"; [[ -n "$line" ]] || die "격리함에 없습니다: $id"
+  path="$(cut -f4 <<<"$line")"; meta="$(cut -f5 <<<"$line")"
+  [[ -f "$AV_Q/$id" ]] || die "격리 파일이 없습니다"
+  [[ ! -e "$path" ]] || die "원래 자리에 이미 파일이 있습니다: $path"
+  [[ -d "$(dirname -- "$path")" ]] || die "원래 폴더가 없습니다: $(dirname -- "$path")"
+  mv -- "$AV_Q/$id" "$path"
+  IFS=: read -r u g m <<<"$meta"
+  [[ "$u" =~ ^[0-9]+$ && "$g" =~ ^[0-9]+$ ]] && chown "$u:$g" -- "$path"
+  [[ "$m" =~ ^[0-7]{3,4}$ ]] && chmod "$m" -- "$path"
+  av_q_drop "$id"
+  logger -p auth.notice -t rpanel-av "restored $path from quarantine $id" 2>/dev/null || true
+  echo "OK restored $path"
+}
+
+# av-delete <id> — 격리한 파일을 완전히 지움
+av_delete() {
+  local id="${1:-}" line
+  line="$(av_q_line "$id")"; [[ -n "$line" ]] || die "격리함에 없습니다: $id"
+  rm -f -- "$AV_Q/$id"
+  av_q_drop "$id"
+  logger -p auth.notice -t rpanel-av "deleted quarantined file $id ($(cut -f4 <<<"$line"))" 2>/dev/null || true
+  echo "OK deleted $id"
+}
+
+# ── 패널 접속자의 실제 IP (앞단 프록시 뒤에 있을 때) ──
+# 패널 Nginx 가 앞단 프록시(Nginx Proxy Manager 등)가 보낸 X-Forwarded-For 로 실제 IP 를 복원합니다.
+# 패널 화면 · 로그인 기록 · 패널 접속 IP 제한이 모두 이 IP 를 씁니다.
+
+PANEL_REALIP_CONF="${RPANEL_TEST_PANEL_REALIP:-/etc/nginx/rpanel-panel-realip.conf}"
+
+panel_realip_status() {
+  if [[ -f "$PANEL_REALIP_CONF" ]]; then
+    sed -nE 's/^set_real_ip_from ([0-9a-fA-F.:/]+);$/proxy=\1/p' "$PANEL_REALIP_CONF" | head -n1
+  fi
+  return 0
+}
+
+# panel-realip <IP|CIDR|none>
+panel_realip() {
+  local p="${1:-}" tmp backup=""
+  [[ -n "$p" ]] || die "panel-realip: IP 또는 none"
+  if [[ "$p" != none ]]; then
+    valid_cidr "$p"
+    case "$p" in */0|0.0.0.0*|::|::/*) die "모든 주소를 프록시로 믿을 수는 없습니다: $p" ;; esac
+  fi
+  [[ -f "$PANEL_REALIP_CONF" ]] && { backup="$(mktemp)"; cp -p "$PANEL_REALIP_CONF" "$backup"; }
+  if [[ "$p" == none ]]; then
+    rm -f "$PANEL_REALIP_CONF"
+  else
+    tmp="$(mktemp)"
+    {
+      echo "$MARK — 앞단 프록시가 보낸 실제 접속자 IP 복원 (보안 › 로그인 보안 에서 바꿉니다)"
+      echo "set_real_ip_from $p;"
+      echo "real_ip_header X-Forwarded-For;"
+      echo "real_ip_recursive on;"
+    } > "$tmp"
+    install -m 0644 "$tmp" "$PANEL_REALIP_CONF"; rm -f "$tmp"
+  fi
+  if [[ -n "${RPANEL_TEST_PANEL_REALIP:-}" ]]; then rm -f "$backup"; echo "panel realip: $p"; return 0; fi
+  if ! nginx -t >/dev/null 2>&1; then
+    if [[ -n "$backup" ]]; then mv "$backup" "$PANEL_REALIP_CONF"; else rm -f "$PANEL_REALIP_CONF"; fi
+    nginx -t >/dev/null 2>&1 && systemctl reload nginx
+    die "nginx -t 실패 — 되돌렸습니다"
+  fi
+  rm -f "$backup"
+  systemctl reload nginx
+  echo "panel realip: $p"
 }
 
 # ───────────────────────── 파일 사이트 백업 ─────────────────────────
@@ -2176,6 +2755,30 @@ case "$cmd" in
   firewall-enable)     firewall_enable ;;
   firewall-disable)    firewall_disable ;;
   security-scan)       security_scan ;;
+  fail2ban-status)     f2b_status ;;
+  fail2ban-enable)     f2b_enable "${1:-}" "${2:-}" "${3:-}" "${4:-}" "${5:-none}" ;;
+  fail2ban-disable)    f2b_disable ;;
+  fail2ban-unban)      f2b_unban "${1:-}" ;;
+  fail2ban-ban)        f2b_ban "${1:-}" "${2:-}" ;;
+  autoupdate-status)   au_status ;;
+  autoupdate-set)      au_set "${1:-}" "${2:-}" "${3:-}" "${4:-}" "${5:-}" ;;
+  autoupdate-run)      au_run ;;
+  autoupdate-log)      au_log "${1:-200}" ;;
+  av-status)           run_outside "$cmd" "$@"; av_status ;;
+  av-install)          av_install ;;
+  av-scan)             av_scan "${1:-}" "${2:-panel}" ;;
+  av-scan-run)
+    # rpanel-avscan 유닛(systemd-run)에서만 — 패널이 직접 부르면 거부
+    [[ "${INVOCATION_ID:-}" =~ ^[0-9a-f]{32}$ && -z "${SUDO_USER:-}" ]] || die "av-scan-run 은 av-scan 으로 시작하세요"
+    av_scan_run "${1:-}" "${2:-panel}" ;;
+  av-cancel)           av_cancel ;;
+  av-update-db)        av_update_db ;;
+  av-schedule)         av_schedule "${1:-}" "${2:-03:30}" ;;
+  av-quarantine) run_outside "$cmd" "$@"; av_quarantine "${1:-}" "${2:-}" ;;
+  av-restore) run_outside "$cmd" "$@"; av_restore "${1:-}" ;;
+  av-delete) run_outside "$cmd" "$@"; av_delete "${1:-}" ;;
+  panel-realip)        panel_realip "${1:-}" ;;
+  panel-realip-status) panel_realip_status ;;
   runtime-remove)  runtime_remove "${1:-}" "${2:-}" ;;
   storage-set)     storage_set "${1:-}" "${2:-}" ;;
   term-site)        valid_slug "${1:-}"; term_site "$1" ;;
@@ -2194,7 +2797,7 @@ case "$cmd" in
     echo "purged $1"
     ;;
   *)
-    die "usage: rpanel-helper prepare-app <slug> [dirs] | {install-unit|remove-unit|install-site|remove-site|purge-app} <slug> | svc {start|stop|restart} <slug> | status|journal <slug> | {install,remove,run}-cron|cron-status|cron-log <slug> <id> | db-{create,drop,password} <db> <user> | db-user-create <db> <user> <all|read> (pw stdin) | db-user-drop <db> <user> | db-user-password <db> <user> (pw stdin) | redis-user-set <user> <pattern> <rw|ro> (pw stdin) | redis-user-drop <user> | backup-db <slug> <db> <stamp> | backup-data <slug> <stamp> | restore-db <slug> <db> <file> | restore-data <slug> <file> | nginx-log <slug> access|error <lines> | site-create <slug> <user> <domain> <static|rust|python|node|java> | site-password <slug> (stdin) | site-account-create <slug> <user> <ssh|sftp> (pw stdin) | site-account-update <slug> <user> <ssh|sftp> <on|off> | site-account-password <slug> <user> (stdin) | site-account-keys <slug> <user> (stdin) | site-account-delete <slug> <user> | ssl-issue <slug> <email> <domain>... | ssl-custom|ssl-info|ssl-remove <slug> | backup-files <slug> <stamp> | restore-files <slug> <file> | backup-mongo <slug> <db> <stamp> | restore-mongo <slug> <db> <file> | runtime-install|runtime-remove <python|node|java|maven|gradle> <version> | system-log <panel|nginx|ssh|mariadb|redis> <lines> | system-events <count> | panel-domain-set <domain> <email> | panel-domain-remove | db-engine-upgrade|db-engine-downgrade <mariadb|mongodb|redis> <version> | panel-access <any|CIDR,...> | firewall-status | firewall-allow <port|a:b> <tcp|udp|any> <CIDR|any> | firewall-block <CIDR> | firewall-delete <num> [to] | firewall-enable | firewall-disable | security-scan | storage-set <backups|projects> <path|default> | term-site <slug> | term-root <panel-user-id> | term-root-status"
+    die "usage: rpanel-helper prepare-app <slug> [dirs] | {install-unit|remove-unit|install-site|remove-site|purge-app} <slug> | svc {start|stop|restart} <slug> | status|journal <slug> | {install,remove,run}-cron|cron-status|cron-log <slug> <id> | db-{create,drop,password} <db> <user> | db-user-create <db> <user> <all|read> (pw stdin) | db-user-drop <db> <user> | db-user-password <db> <user> (pw stdin) | redis-user-set <user> <pattern> <rw|ro> (pw stdin) | redis-user-drop <user> | backup-db <slug> <db> <stamp> | backup-data <slug> <stamp> | restore-db <slug> <db> <file> | restore-data <slug> <file> | nginx-log <slug> access|error <lines> | site-create <slug> <user> <domain> <static|rust|python|node|java> | site-password <slug> (stdin) | site-account-create <slug> <user> <ssh|sftp> (pw stdin) | site-account-update <slug> <user> <ssh|sftp> <on|off> | site-account-password <slug> <user> (stdin) | site-account-keys <slug> <user> (stdin) | site-account-delete <slug> <user> | ssl-issue <slug> <email> <domain>... | ssl-custom|ssl-info|ssl-remove <slug> | backup-files <slug> <stamp> | restore-files <slug> <file> | backup-mongo <slug> <db> <stamp> | restore-mongo <slug> <db> <file> | runtime-install|runtime-remove <python|node|java|maven|gradle> <version> | system-log <panel|nginx|ssh|mariadb|redis> <lines> | system-events <count> | panel-domain-set <domain> <email> | panel-domain-remove | db-engine-upgrade|db-engine-downgrade <mariadb|mongodb|redis> <version> | panel-access <any|CIDR,...> | firewall-status | firewall-allow <port|a:b> <tcp|udp|any> <CIDR|any> | firewall-block <CIDR> | firewall-delete <num> [to] | firewall-enable | firewall-disable | security-scan | fail2ban-{status,disable} | fail2ban-enable <bantime> <findtime> <maxretry> <recidive 0|1> <CIDR,…|none> | fail2ban-unban <ip> | fail2ban-ban <sshd|recidive> <ip> | autoupdate-{status,run} | autoupdate-set <on|off> <security|all> <reboot 0|1> <HH:MM> <remove 0|1> | autoupdate-log <lines> | av-{status,install,cancel,update-db} | av-scan <all|slug> | av-schedule <off|daily|weekly> [HH:MM] | av-quarantine <n> <path> | av-restore|av-delete <id> | panel-realip <IP|CIDR|none> | panel-realip-status | storage-set <backups|projects> <path|default> | term-site <slug> | term-root <panel-user-id> | term-root-status"
     ;;
 esac
 }

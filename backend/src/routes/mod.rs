@@ -12,6 +12,7 @@ pub mod notifications;
 pub mod panel_access;
 pub mod panel_domain;
 pub mod projects;
+pub mod protect;
 pub mod runtimes;
 pub mod security;
 pub mod site_accounts;
@@ -81,6 +82,34 @@ pub fn router(state: AppState) -> Router {
             get(security::policy).put(security::set_policy),
         )
         .route("/security/unblock", post(security::unblock))
+        .route(
+            "/security/fail2ban",
+            get(protect::f2b_get).put(protect::f2b_put),
+        )
+        .route("/security/fail2ban/ban", post(protect::f2b_ban))
+        .route("/security/fail2ban/unban", post(protect::f2b_unban))
+        .route(
+            "/security/updates",
+            get(protect::updates_get).put(protect::updates_put),
+        )
+        .route("/security/updates/run", post(protect::updates_run))
+        .route("/security/updates/log", get(protect::updates_log))
+        .route("/security/antivirus", get(protect::av_get))
+        .route("/security/antivirus/install", post(protect::av_install))
+        .route("/security/antivirus/scan", post(protect::av_scan))
+        .route("/security/antivirus/cancel", post(protect::av_cancel))
+        .route("/security/antivirus/update-db", post(protect::av_update_db))
+        .route("/security/antivirus/schedule", put(protect::av_schedule))
+        .route(
+            "/security/antivirus/quarantine",
+            post(protect::av_quarantine),
+        )
+        .route("/security/antivirus/restore", post(protect::av_restore))
+        .route("/security/antivirus/delete", post(protect::av_delete))
+        .route(
+            "/security/realip",
+            get(protect::realip_get).put(protect::realip_put),
+        )
         // 알림
         .route(
             "/notifications",

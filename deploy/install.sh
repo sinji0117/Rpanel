@@ -519,6 +519,19 @@ PANEL_CERT="$CERT_DIR/selfsigned.pem"; PANEL_KEY="$CERT_DIR/selfsigned.key"
 if [[ -f "/etc/letsencrypt/live/rpanel-panel/fullchain.pem" ]]; then
   PANEL_CERT=/etc/letsencrypt/live/rpanel-panel/fullchain.pem; PANEL_KEY=/etc/letsencrypt/live/rpanel-panel/privkey.pem
 fi
+# 앞단 프록시 뒤라면 패널도 실제 접속자 IP 를 복원 (로그인 기록 · 패널 접속 IP 제한이 이 IP 를 씀)
+# 이미 있으면(보안 화면에서 바꾼 값) 그대로 둡니다
+REALIP_CONF=/etc/nginx/rpanel-panel-realip.conf
+if [[ -n "$PROXY_IP" && ! -f "$REALIP_CONF" ]]; then
+  if grep -qsF "allow $PROXY_IP;" /etc/nginx/rpanel-panel-allow.conf; then
+    warn "패널 접속 IP 에 앞단 프록시($PROXY_IP)가 들어 있어 실제 IP 복원을 건너뜁니다 — 보안 → 로그인 보안 → 접속자 IP 에서 켜세요"
+  else
+    printf '%s\n' "# managed by rpanel — 앞단 프록시가 보낸 실제 접속자 IP 복원 (보안 › 로그인 보안 에서 바꿉니다)" \
+      "set_real_ip_from $PROXY_IP;" "real_ip_header X-Forwarded-For;" "real_ip_recursive on;" > "$REALIP_CONF"
+    chmod 0644 "$REALIP_CONF"
+    info "패널 접속자 IP: 앞단 프록시($PROXY_IP)가 보낸 실제 IP 를 씁니다"
+  fi
+fi
 write_panel_conf() {
   sed -e "s|__CERT__|$PANEL_CERT|; s|__KEY__|$PANEL_KEY|; s|__PORT__|$PANEL_PORT|g" \
     "$REPO/deploy/nginx/rpanel-panel.conf" > /etc/nginx/sites-available/rpanel-panel.conf

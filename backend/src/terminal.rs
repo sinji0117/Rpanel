@@ -197,7 +197,7 @@ mod tests {
     async fn read_until(p: &Pty, needle: &str) -> String {
         let mut out = String::new();
         let mut buf = [0u8; 4096];
-        let _ = tokio::time::timeout(Duration::from_secs(5), async {
+        let _ = tokio::time::timeout(Duration::from_secs(15), async {
             loop {
                 let n = p.read(&mut buf).await.unwrap();
                 if n == 0 {

@@ -1507,4 +1507,13 @@ export default {
   "패널 접속자 IP 확인 방식을 바꿨습니다": "Muudeti, kuidas paneel külastaja IP-d määrab",
   "바이러스 검사에서 감염 파일 {n}개를 찾았습니다 ({target})": "Viirusekontroll leidis {n} nakatunud faili ({target})",
   "바이러스 검사에서 감염 파일 발견": "Viirusekontroll leidis nakatunud faile",
+  "서버를 다시 켭니다. 모든 사이트 · 데이터베이스 · 패널이 1~3분 동안 멈춥니다.": "Taaskäivitab serveri. Kõik saidid, andmebaasid ja paneel seisavad 1–3 minutit.",
+  "내 비밀번호": "Minu parool",
+  "{n}초 뒤에 재시작합니다.": "Taaskäivitus {n} sekundi pärast.",
+  "재시작 취소": "Tühista taaskäivitus",
+  "서버가 다시 켜지는 중입니다… 보통 1~3분 걸립니다. 켜지면 이 화면을 자동으로 새로 고칩니다.": "Server käivitub uuesti… Tavaliselt võtab see 1–3 minutit. Leht laadib end automaatselt uuesti, kui server on tagasi.",
+  "10분이 넘도록 응답이 없습니다. 서버 업체의 콘솔에서 서버 상태를 확인하세요.": "Üle 10 minuti pole vastust. Kontrolli serveri olekut teenusepakkuja konsoolis.",
+  "지금 서버 재시작": "Taaskäivita server kohe",
+  "서버를 재시작합니다": "Server taaskäivitatakse",
+  "비밀번호가 올바르지 않습니다": "Parool on vale",
 }

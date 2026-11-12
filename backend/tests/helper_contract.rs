@@ -1274,3 +1274,43 @@ fn helper_server_protection_args() {
     assert!(!tmp.join("realip.conf").exists());
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+/// `명령 | grep -q …` 는 set -o pipefail 에서 앞 명령이 SIGPIPE 로 끝나 "못 찾음"이 될 수 있습니다
+/// (출력이 큰 apt-config dump · tar 목록에서 실제로 발생 → 보안 점검 오판 · 아카이브 검사 통과).
+/// grep -q 대신 `grep … >/dev/null` 로 끝까지 읽게 합니다.
+#[test]
+fn helper_has_no_pipefail_grep_q() {
+    let src = std::fs::read_to_string(helper()).unwrap();
+    let bad: Vec<String> = src
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| !l.trim_start().starts_with('#'))
+        .filter(|(_, l)| {
+            l.split('|').skip(1).any(|seg| {
+                let seg = seg.trim_start();
+                seg.starts_with("grep -")
+                    && seg[5..].split_whitespace().next().is_some_and(|f| {
+                        f.starts_with('-') && !f.starts_with("--") && f.contains('q')
+                    })
+            })
+        })
+        .map(|(i, l)| format!("{}: {}", i + 1, l.trim()))
+        .collect();
+    assert!(
+        bad.is_empty(),
+        "pipefail 에서 틀릴 수 있는 grep -q:\n{}",
+        bad.join("\n")
+    );
+}
+
+#[test]
+fn helper_reboot_args() {
+    for bad in ["4", "601", "x", "10;id", ""] {
+        let out = Command::new("bash")
+            .arg(helper())
+            .args(["server-reboot", bad])
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{bad} accepted");
+    }
+}

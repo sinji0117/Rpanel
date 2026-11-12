@@ -44,7 +44,7 @@ staged_raw() {
 staged_file() {
   local f="$1"
   staged_raw "$f"
-  head -n1 "$f" | grep -Eq "^[#;] managed by rpanel" || die "staging file is not rpanel-managed: $f"
+  head -n1 "$f" | grep -E "^[#;] managed by rpanel" >/dev/null || die "staging file is not rpanel-managed: $f"
   local size; size=$(stat -c %s "$f")
   (( size < 65536 )) || die "staging file too large"
 }
@@ -504,7 +504,7 @@ redis_user_set() {
   redis_ensure_include
   rules="$(redis_rules "$hash" "$pattern" "$mode")"
   local -a args; read -ra args <<< "$rules"   # read -a 는 * 를 파일 이름으로 펼치지 않음
-  redis_admin ACL SETUSER "$user" reset "${args[@]}" | grep -qx OK || die "ACL SETUSER 실패"
+  redis_admin ACL SETUSER "$user" reset "${args[@]}" | grep -x OK >/dev/null || die "ACL SETUSER 실패"
   awk -v u="$user" '!($1=="user" && $2==u)' "$REDIS_USERS" > "$REDIS_USERS.tmp"
   echo "user $user $rules" >> "$REDIS_USERS.tmp"
   install -m 0640 -o root -g redis "$REDIS_USERS.tmp" "$REDIS_USERS"; rm -f "$REDIS_USERS.tmp"
@@ -632,9 +632,9 @@ restore_data() {
   valid_backup_file "$file"; [[ "$file" == *-data.tar.gz ]] || die "data 백업이 아닙니다"
   path="$BACKUPS/$slug/$file"; [[ -f "$path" && ! -L "$path" ]] || die "백업 파일이 없습니다"
   # 아카이브 안 경로 검사: data/ 아래만, 절대경로·.. 금지
-  if tar -tzf "$path" | grep -Ev '^data(/|$)' | grep -q . ; then die "아카이브에 허용되지 않은 경로가 있습니다"; fi
-  if tar -tzf "$path" | grep -Eq '(^|/)\.\.(/|$)'; then die "아카이브에 .. 경로가 있습니다"; fi
-  if tar -tvzf "$path" | grep -Eq '^[lhbcp]| link to '; then die "아카이브에 링크·특수 파일이 있습니다"; fi
+  if tar -tzf "$path" | grep -Ev '^data(/|$)' | grep . >/dev/null; then die "아카이브에 허용되지 않은 경로가 있습니다"; fi
+  if tar -tzf "$path" | grep -E '(^|/)\.\.(/|$)' >/dev/null; then die "아카이브에 .. 경로가 있습니다"; fi
+  if tar -tvzf "$path" | grep -E '^[lhbcp]| link to ' >/dev/null; then die "아카이브에 링크·특수 파일이 있습니다"; fi
   unit="$(unit_name "$slug")"
   if systemctl is-active --quiet "$unit" 2>/dev/null; then was_active=1; systemctl stop "$unit"; fi
   rm -rf --one-file-system "$app/data"
@@ -959,7 +959,7 @@ site_delete() {
   user="$(site_user_of "$slug")"
   [[ -n "$user" ]] || return 0
   valid_site_user "$user"
-  id -nG "$user" 2>/dev/null | tr ' ' '\n' | grep -qx "$SITES_GROUP" || die "$user 는 rpanel 사이트 유저가 아닙니다"
+  id -nG "$user" 2>/dev/null | tr ' ' '\n' | grep -x "$SITES_GROUP" >/dev/null || die "$user 는 rpanel 사이트 유저가 아닙니다"
   pkill -u "$user" 2>/dev/null || true
   sleep 0.5
   gpasswd -d www-data "$user" >/dev/null 2>&1 || true
@@ -1150,7 +1150,7 @@ panel_domain_conflict() {
     [[ -f "$f" ]] || continue
     b="$(basename "$f")"
     [[ "$b" == "$PANEL_DOMAIN_CONF" || "$b" == rpanel-panel.conf ]] && continue
-    if grep -E '^[[:space:]]*server_name[[:space:]]' "$f" | tr -s ' ;\t' '\n' | grep -qxF "$domain"; then
+    if grep -E '^[[:space:]]*server_name[[:space:]]' "$f" | tr -s ' ;\t' '\n' | grep -xF "$domain" >/dev/null; then
       die "도메인 $domain 은(는) 이미 다른 사이트에서 사용 중입니다"
     fi
   done
@@ -1435,7 +1435,7 @@ panel_access() {
   fi
   systemctl reload nginx
   # ufw 가 켜져 있으면 패널 포트를 그 대역에 열어 줌 (실제 제한은 Nginx 가 함)
-  if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^Status: active'; then
+  if command -v ufw >/dev/null && ufw status 2>/dev/null | grep '^Status: active' >/dev/null; then
     port="$(panel_port)"
     if [[ "$list" == any ]]; then
       ufw allow "$port/tcp" >/dev/null || true
@@ -1508,7 +1508,7 @@ firewall_block() {
   case "$c" in
     127.*|::1|0.0.0.0*|::/*|*/0) die "이 주소는 막을 수 없습니다: $c" ;;
   esac
-  if ufw status numbered 2>/dev/null | grep -qE '^\[ *1\]'; then
+  if ufw status numbered 2>/dev/null | grep -E '^\[ *1\]' >/dev/null; then
     ufw insert 1 deny from "$c"
   else
     ufw deny from "$c"
@@ -1555,7 +1555,7 @@ firewall_disable() { need_ufw; ufw disable; }
 # 보안 점검용 서버 상태 (key=value)
 security_scan() {
   if command -v ufw >/dev/null; then
-    if ufw status 2>/dev/null | grep -q '^Status: active'; then echo ufw=active; else echo ufw=inactive; fi
+    if ufw status 2>/dev/null | grep '^Status: active' >/dev/null; then echo ufw=active; else echo ufw=inactive; fi
   else
     echo ufw=missing
   fi
@@ -1565,7 +1565,7 @@ security_scan() {
   echo "ssh_root=$(awk '$1=="permitrootlogin"{print $2; exit}' <<<"$t")"
   echo "ssh_password=$(awk '$1=="passwordauthentication"{print $2; exit}' <<<"$t")"
   if dpkg -s unattended-upgrades >/dev/null 2>&1; then
-    if apt-config dump 2>/dev/null | grep -qE '^APT::Periodic::Unattended-Upgrade "1"'; then echo unattended=on; else echo unattended=off; fi
+    if apt-config dump 2>/dev/null | grep -E '^APT::Periodic::Unattended-Upgrade "1"' >/dev/null; then echo unattended=on; else echo unattended=off; fi
   else
     echo unattended=missing
   fi
@@ -1668,7 +1668,7 @@ f2b_status() {
   if systemctl is-active --quiet fail2ban; then echo active=1; else echo active=0; fi
   if systemctl is-enabled --quiet fail2ban 2>/dev/null; then echo enabled=1; else echo enabled=0; fi
   echo "ssh_port=$(ssh_port)"
-  if [[ -f "$F2B_CONF" ]] && head -n1 "$F2B_CONF" | grep -q "^$MARK"; then
+  if [[ -f "$F2B_CONF" ]] && head -n1 "$F2B_CONF" | grep "^$MARK" >/dev/null; then
     echo managed=1
     sed -nE 's/^(bantime|findtime|maxretry|ignoreip)\s*=\s*(.*)$/conf.\1=\2/p' "$F2B_CONF" | head -n4
     echo "conf.recidive=$(awk '/^\[recidive\]/{r=1} r && /^enabled/{print ($3=="true")?1:0; exit}' "$F2B_CONF")"
@@ -1775,7 +1775,7 @@ au_status() {
   if au_installed; then echo installed=1; else echo installed=0; fi
   local dump; dump="$(apt-config dump 2>/dev/null || true)"
   if grep -qE '^APT::Periodic::Unattended-Upgrade "1"' <<<"$dump"; then echo enabled=1; else echo enabled=0; fi
-  if [[ -f "$AU_CONF" ]] && head -n1 "$AU_CONF" | grep -q '^// managed by rpanel'; then
+  if [[ -f "$AU_CONF" ]] && head -n1 "$AU_CONF" | grep '^// managed by rpanel' >/dev/null; then
     echo managed=1
     echo "scope=$(sed -nE 's#^// rpanel-scope: (security|all)$#\1#p' "$AU_CONF" | head -n1)"
   else
@@ -2109,6 +2109,37 @@ av_delete() {
   echo "OK deleted $id"
 }
 
+# ── 서버 재시작 ──
+# 응답을 먼저 돌려줄 수 있도록 몇 초 뒤에 재시작합니다 (rpanel-reboot.timer). 그 사이에는 취소할 수 있습니다.
+
+REBOOT_UNIT=rpanel-reboot
+
+reboot_status() {
+  if systemctl is-active --quiet "$REBOOT_UNIT.timer" 2>/dev/null; then echo scheduled=1; else echo scheduled=0; fi
+  [[ -f /var/run/reboot-required ]] && echo required=1 || echo required=0
+  echo "uptime=$(cut -d' ' -f1 /proc/uptime | cut -d. -f1)"
+  echo "booted=$(( $(date +%s) - $(cut -d' ' -f1 /proc/uptime | cut -d. -f1) ))"
+}
+
+# server-reboot [초 (5~600)]
+server_reboot() {
+  local delay="${1:-10}"
+  valid_int_range "$delay" 5 600 "대기 시간(초)"
+  systemctl is-active --quiet "$REBOOT_UNIT.timer" 2>/dev/null && die "이미 재시작이 예약되어 있습니다"
+  systemctl reset-failed "$REBOOT_UNIT.timer" "$REBOOT_UNIT.service" >/dev/null 2>&1 || true
+  systemd-run --quiet --unit="$REBOOT_UNIT" --on-active="$((10#$delay))" --timer-property=AccuracySec=1s \
+    --description="Rpanel server reboot" /bin/systemctl reboot || die "재시작을 예약하지 못했습니다"
+  logger -p auth.notice -t rpanel "server reboot requested from panel (in ${delay}s)" 2>/dev/null || true
+  echo "OK reboot in $((10#$delay))s"
+}
+
+server_reboot_cancel() {
+  systemctl is-active --quiet "$REBOOT_UNIT.timer" 2>/dev/null || die "예약된 재시작이 없습니다"
+  systemctl stop "$REBOOT_UNIT.timer"
+  logger -p auth.notice -t rpanel "server reboot cancelled from panel" 2>/dev/null || true
+  echo "OK cancelled"
+}
+
 # ── 패널 접속자의 실제 IP (앞단 프록시 뒤에 있을 때) ──
 # 패널 Nginx 가 앞단 프록시(Nginx Proxy Manager 등)가 보낸 X-Forwarded-For 로 실제 IP 를 복원합니다.
 # 패널 화면 · 로그인 기록 · 패널 접속 IP 제한이 모두 이 IP 를 씁니다.
@@ -2172,9 +2203,9 @@ restore_files() {
   valid_backup_file "$file"; [[ "$file" == *-files.tar.gz ]] || die "파일 백업이 아닙니다"
   user="$(site_user_of "$slug")"; [[ -n "$user" ]] || die "사이트 유저가 없는 앱입니다"
   path="$BACKUPS/$slug/$file"; [[ -f "$path" && ! -L "$path" ]] || die "백업 파일이 없습니다"
-  if tar -tzf "$path" | grep -Ev '^htdocs(/|$)' | grep -q . ; then die "아카이브에 허용되지 않은 경로가 있습니다"; fi
-  if tar -tzf "$path" | grep -Eq '(^|/)\.\.(/|$)'; then die "아카이브에 .. 경로가 있습니다"; fi
-  if tar -tvzf "$path" | grep -Eq '^[lhbcp]| link to '; then die "아카이브에 링크·특수 파일이 있습니다"; fi
+  if tar -tzf "$path" | grep -Ev '^htdocs(/|$)' | grep . >/dev/null; then die "아카이브에 허용되지 않은 경로가 있습니다"; fi
+  if tar -tzf "$path" | grep -E '(^|/)\.\.(/|$)' >/dev/null; then die "아카이브에 .. 경로가 있습니다"; fi
+  if tar -tvzf "$path" | grep -E '^[lhbcp]| link to ' >/dev/null; then die "아카이브에 링크·특수 파일이 있습니다"; fi
   rm -rf --one-file-system "/home/$user/htdocs"
   # 사이트 유저 권한으로 풀어 소유권을 맞춤 (백업 파일은 사이트 유저가 못 읽으므로 root 가 stdin 으로 넘김)
   runuser -u "$user" -- tar -C "/home/$user" --no-same-owner -xzf - < "$path"
@@ -2626,7 +2657,7 @@ term_site() {
   valid_site_user "$user"
   uid="$(id -u "$user" 2>/dev/null)" || die "리눅스 계정이 없습니다: $user"
   (( uid >= 1000 )) || die "시스템 계정으로는 터미널을 열 수 없습니다: $user"
-  id -nG "$user" | tr ' ' '\n' | grep -qx "$SITES_GROUP" || die "사이트 계정이 아닙니다: $user"
+  id -nG "$user" | tr ' ' '\n' | grep -x "$SITES_GROUP" >/dev/null || die "사이트 계정이 아닙니다: $user"
   home="/home/$user"
   cwd="$(site_root_of "$slug")"
   [[ -n "$cwd" && -d "$cwd" ]] || cwd="$home"
@@ -2778,6 +2809,9 @@ case "$cmd" in
   av-restore) run_outside "$cmd" "$@"; av_restore "${1:-}" ;;
   av-delete) run_outside "$cmd" "$@"; av_delete "${1:-}" ;;
   panel-realip)        panel_realip "${1:-}" ;;
+  server-reboot)        server_reboot "${1:-10}" ;;
+  server-reboot-cancel) server_reboot_cancel ;;
+  server-reboot-status) reboot_status ;;
   panel-realip-status) panel_realip_status ;;
   runtime-remove)  runtime_remove "${1:-}" "${2:-}" ;;
   storage-set)     storage_set "${1:-}" "${2:-}" ;;
@@ -2797,7 +2831,7 @@ case "$cmd" in
     echo "purged $1"
     ;;
   *)
-    die "usage: rpanel-helper prepare-app <slug> [dirs] | {install-unit|remove-unit|install-site|remove-site|purge-app} <slug> | svc {start|stop|restart} <slug> | status|journal <slug> | {install,remove,run}-cron|cron-status|cron-log <slug> <id> | db-{create,drop,password} <db> <user> | db-user-create <db> <user> <all|read> (pw stdin) | db-user-drop <db> <user> | db-user-password <db> <user> (pw stdin) | redis-user-set <user> <pattern> <rw|ro> (pw stdin) | redis-user-drop <user> | backup-db <slug> <db> <stamp> | backup-data <slug> <stamp> | restore-db <slug> <db> <file> | restore-data <slug> <file> | nginx-log <slug> access|error <lines> | site-create <slug> <user> <domain> <static|rust|python|node|java> | site-password <slug> (stdin) | site-account-create <slug> <user> <ssh|sftp> (pw stdin) | site-account-update <slug> <user> <ssh|sftp> <on|off> | site-account-password <slug> <user> (stdin) | site-account-keys <slug> <user> (stdin) | site-account-delete <slug> <user> | ssl-issue <slug> <email> <domain>... | ssl-custom|ssl-info|ssl-remove <slug> | backup-files <slug> <stamp> | restore-files <slug> <file> | backup-mongo <slug> <db> <stamp> | restore-mongo <slug> <db> <file> | runtime-install|runtime-remove <python|node|java|maven|gradle> <version> | system-log <panel|nginx|ssh|mariadb|redis> <lines> | system-events <count> | panel-domain-set <domain> <email> | panel-domain-remove | db-engine-upgrade|db-engine-downgrade <mariadb|mongodb|redis> <version> | panel-access <any|CIDR,...> | firewall-status | firewall-allow <port|a:b> <tcp|udp|any> <CIDR|any> | firewall-block <CIDR> | firewall-delete <num> [to] | firewall-enable | firewall-disable | security-scan | fail2ban-{status,disable} | fail2ban-enable <bantime> <findtime> <maxretry> <recidive 0|1> <CIDR,…|none> | fail2ban-unban <ip> | fail2ban-ban <sshd|recidive> <ip> | autoupdate-{status,run} | autoupdate-set <on|off> <security|all> <reboot 0|1> <HH:MM> <remove 0|1> | autoupdate-log <lines> | av-{status,install,cancel,update-db} | av-scan <all|slug> | av-schedule <off|daily|weekly> [HH:MM] | av-quarantine <n> <path> | av-restore|av-delete <id> | panel-realip <IP|CIDR|none> | panel-realip-status | storage-set <backups|projects> <path|default> | term-site <slug> | term-root <panel-user-id> | term-root-status"
+    die "usage: rpanel-helper prepare-app <slug> [dirs] | {install-unit|remove-unit|install-site|remove-site|purge-app} <slug> | svc {start|stop|restart} <slug> | status|journal <slug> | {install,remove,run}-cron|cron-status|cron-log <slug> <id> | db-{create,drop,password} <db> <user> | db-user-create <db> <user> <all|read> (pw stdin) | db-user-drop <db> <user> | db-user-password <db> <user> (pw stdin) | redis-user-set <user> <pattern> <rw|ro> (pw stdin) | redis-user-drop <user> | backup-db <slug> <db> <stamp> | backup-data <slug> <stamp> | restore-db <slug> <db> <file> | restore-data <slug> <file> | nginx-log <slug> access|error <lines> | site-create <slug> <user> <domain> <static|rust|python|node|java> | site-password <slug> (stdin) | site-account-create <slug> <user> <ssh|sftp> (pw stdin) | site-account-update <slug> <user> <ssh|sftp> <on|off> | site-account-password <slug> <user> (stdin) | site-account-keys <slug> <user> (stdin) | site-account-delete <slug> <user> | ssl-issue <slug> <email> <domain>... | ssl-custom|ssl-info|ssl-remove <slug> | backup-files <slug> <stamp> | restore-files <slug> <file> | backup-mongo <slug> <db> <stamp> | restore-mongo <slug> <db> <file> | runtime-install|runtime-remove <python|node|java|maven|gradle> <version> | system-log <panel|nginx|ssh|mariadb|redis> <lines> | system-events <count> | panel-domain-set <domain> <email> | panel-domain-remove | db-engine-upgrade|db-engine-downgrade <mariadb|mongodb|redis> <version> | panel-access <any|CIDR,...> | firewall-status | firewall-allow <port|a:b> <tcp|udp|any> <CIDR|any> | firewall-block <CIDR> | firewall-delete <num> [to] | firewall-enable | firewall-disable | security-scan | fail2ban-{status,disable} | fail2ban-enable <bantime> <findtime> <maxretry> <recidive 0|1> <CIDR,…|none> | fail2ban-unban <ip> | fail2ban-ban <sshd|recidive> <ip> | autoupdate-{status,run} | autoupdate-set <on|off> <security|all> <reboot 0|1> <HH:MM> <remove 0|1> | autoupdate-log <lines> | av-{status,install,cancel,update-db} | av-scan <all|slug> | av-schedule <off|daily|weekly> [HH:MM] | av-quarantine <n> <path> | av-restore|av-delete <id> | panel-realip <IP|CIDR|none> | panel-realip-status | server-reboot [secs] | server-reboot-{cancel,status} | storage-set <backups|projects> <path|default> | term-site <slug> | term-root <panel-user-id> | term-root-status"
     ;;
 esac
 }

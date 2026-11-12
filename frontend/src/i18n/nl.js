@@ -1507,4 +1507,13 @@ export default {
   "패널 접속자 IP 확인 방식을 바꿨습니다": "Manier waarop het paneel het bezoekers-IP bepaalt gewijzigd",
   "바이러스 검사에서 감염 파일 {n}개를 찾았습니다 ({target})": "Virusscan vond {n} geïnfecteerde bestanden ({target})",
   "바이러스 검사에서 감염 파일 발견": "Virusscan vond geïnfecteerde bestanden",
+  "서버를 다시 켭니다. 모든 사이트 · 데이터베이스 · 패널이 1~3분 동안 멈춥니다.": "Start de server opnieuw. Alle sites, databases en het paneel liggen 1–3 minuten stil.",
+  "내 비밀번호": "Mijn wachtwoord",
+  "{n}초 뒤에 재시작합니다.": "Herstart over {n} seconden.",
+  "재시작 취소": "Herstart annuleren",
+  "서버가 다시 켜지는 중입니다… 보통 1~3분 걸립니다. 켜지면 이 화면을 자동으로 새로 고칩니다.": "De server start opnieuw op… Dit duurt meestal 1–3 minuten. Deze pagina laadt automatisch opnieuw zodra hij terug is.",
+  "10분이 넘도록 응답이 없습니다. 서버 업체의 콘솔에서 서버 상태를 확인하세요.": "Al meer dan 10 minuten geen antwoord. Controleer de serverstatus in de console van uw hostingprovider.",
+  "지금 서버 재시작": "Server nu herstarten",
+  "서버를 재시작합니다": "Server wordt herstart",
+  "비밀번호가 올바르지 않습니다": "Het wachtwoord is onjuist",
 }

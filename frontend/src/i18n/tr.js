@@ -1507,4 +1507,13 @@ export default {
   "패널 접속자 IP 확인 방식을 바꿨습니다": "Panelin ziyaretçi IP'sini belirleme şekli değiştirildi",
   "바이러스 검사에서 감염 파일 {n}개를 찾았습니다 ({target})": "Virüs taraması {n} virüslü dosya buldu ({target})",
   "바이러스 검사에서 감염 파일 발견": "Virüs taraması virüslü dosya buldu",
+  "서버를 다시 켭니다. 모든 사이트 · 데이터베이스 · 패널이 1~3분 동안 멈춥니다.": "Sunucuyu yeniden başlatır. Tüm siteler, veritabanları ve panel 1–3 dakika durur.",
+  "내 비밀번호": "Şifrem",
+  "{n}초 뒤에 재시작합니다.": "{n} saniye sonra yeniden başlatılacak.",
+  "재시작 취소": "Yeniden başlatmayı iptal et",
+  "서버가 다시 켜지는 중입니다… 보통 1~3분 걸립니다. 켜지면 이 화면을 자동으로 새로 고칩니다.": "Sunucu yeniden açılıyor… Genellikle 1–3 dakika sürer. Geri geldiğinde bu sayfa kendiliğinden yenilenir.",
+  "10분이 넘도록 응답이 없습니다. 서버 업체의 콘솔에서 서버 상태를 확인하세요.": "10 dakikadan uzun süredir yanıt yok. Sunucu durumunu barındırma sağlayıcınızın konsolundan kontrol edin.",
+  "지금 서버 재시작": "Sunucuyu şimdi yeniden başlat",
+  "서버를 재시작합니다": "Sunucu yeniden başlatılıyor",
+  "비밀번호가 올바르지 않습니다": "Şifre yanlış",
 }

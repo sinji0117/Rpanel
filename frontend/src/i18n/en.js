@@ -1568,4 +1568,13 @@ export default {
   "패널 접속자 IP 확인 방식을 바꿨습니다": "Changed how the panel detects visitor IPs",
   "바이러스 검사에서 감염 파일 {n}개를 찾았습니다 ({target})": "Virus scan found {n} infected files ({target})",
   "바이러스 검사에서 감염 파일 발견": "Virus scan found infected files",
+  "서버를 다시 켭니다. 모든 사이트 · 데이터베이스 · 패널이 1~3분 동안 멈춥니다.": "Restarts the server. All sites, databases and the panel will stop for 1–3 minutes.",
+  "내 비밀번호": "My password",
+  "{n}초 뒤에 재시작합니다.": "Restarting in {n} seconds.",
+  "재시작 취소": "Cancel restart",
+  "서버가 다시 켜지는 중입니다… 보통 1~3분 걸립니다. 켜지면 이 화면을 자동으로 새로 고칩니다.": "The server is starting up again… This usually takes 1–3 minutes. This page reloads automatically when it is back.",
+  "10분이 넘도록 응답이 없습니다. 서버 업체의 콘솔에서 서버 상태를 확인하세요.": "No response for more than 10 minutes. Check the server status in your hosting provider's console.",
+  "지금 서버 재시작": "Restart the server now",
+  "서버를 재시작합니다": "Restarting the server",
+  "비밀번호가 올바르지 않습니다": "The password is incorrect",
 }

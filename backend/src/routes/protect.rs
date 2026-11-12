@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 
 use crate::{
     audit,
-    auth::{AuthUser, ClientIp},
+    auth::{password, AuthUser, ClientIp},
     deploy::{helper, logsink::LogSink},
     error::{AppError, AppResult},
     routes::panel_access,
@@ -1002,6 +1002,82 @@ pub async fn realip_put(
     let mut v = realip_json(proxy, &ip, fwd);
     v["added_allow"] = json!(added);
     Ok(Json(v))
+}
+
+// ───────────────────────── 서버 재시작 ─────────────────────────
+
+fn reboot_json(kv: &Kv) -> Value {
+    json!({
+        "scheduled": kv.on("scheduled"),
+        "required": kv.on("required"),
+        "uptime": kv.n("uptime"),
+        "booted": kv.n("booted"),
+    })
+}
+
+/// GET /api/system/reboot — 예약 여부 · 재시작 필요 · 켜진 시간
+pub async fn reboot_get(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Value>> {
+    user.require_admin()?;
+    Ok(Json(reboot_json(
+        &status(&state, "server-reboot-status").await?,
+    )))
+}
+
+#[derive(Deserialize)]
+pub struct RebootInput {
+    /// 실수로 누르는 것을 막기 위해 내 비밀번호를 다시 확인
+    pub password: String,
+}
+
+/// POST /api/system/reboot — 10초 뒤 재시작 (그 사이 취소 가능)
+pub async fn reboot(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ClientIp(ip): ClientIp,
+    Json(b): Json<RebootInput>,
+) -> AppResult<Json<Value>> {
+    user.require_admin()?;
+    let hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ?")
+        .bind(user.id)
+        .fetch_one(&state.db)
+        .await?;
+    if !password::verify(&b.password, &hash) {
+        audit::log(
+            &state,
+            Some(user.id),
+            "system.reboot_denied",
+            "bad password",
+            &ip,
+        )
+        .await;
+        return Err(AppError::bad("비밀번호가 올바르지 않습니다"));
+    }
+    run(&state, &["server-reboot", "10"]).await?;
+    audit::log(&state, Some(user.id), "system.reboot", "in 10s", &ip).await;
+    crate::notify::emit(
+        &state,
+        crate::notify::Event::new("security", "warning", "서버를 재시작합니다", json!({}))
+            .body(format!("요청한 곳: {ip}"))
+            .link("/"),
+    )
+    .await;
+    Ok(Json(reboot_json(
+        &status(&state, "server-reboot-status").await?,
+    )))
+}
+
+/// POST /api/system/reboot/cancel
+pub async fn reboot_cancel(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ClientIp(ip): ClientIp,
+) -> AppResult<Json<Value>> {
+    user.require_admin()?;
+    run(&state, &["server-reboot-cancel"]).await?;
+    audit::log(&state, Some(user.id), "system.reboot_cancel", "", &ip).await;
+    Ok(Json(reboot_json(
+        &status(&state, "server-reboot-status").await?,
+    )))
 }
 
 #[cfg(test)]

@@ -3128,10 +3128,18 @@ case "$cmd" in
     ;;
   system-events)
     # 대시보드 시스템 이벤트: 패널·nginx·DB·Redis·cron 기록과 모든 오류(priority ≤ 3) (읽기 전용)
+    # - 패널은 프로그램 자신의 기록만 (SYSLOG_IDENTIFIER=rpanel). 패널이 helper 를 부를 때마다
+    #   sudo 가 같은 서비스 이름으로 3줄씩(COMMAND · 세션 열림 · 닫힘) 남겨, 최근 기록이
+    #   전부 그것으로 채워지고 다른 서비스가 안 보였습니다.
+    # - UNIT=… 은 systemd 가 남기는 시작 · 중지 · 실패 기록 (nginx · Redis 는 자기 기록을
+    #   파일에 써서 journal 에는 이것만 있음)
     n="${1:-150}"
     [[ "$n" =~ ^[0-9]{1,4}$ ]] && (( n >= 1 && n <= 1000 )) || die "system-events: count must be 1..1000"
     journalctl -n "$n" -o json --no-pager \
-      _SYSTEMD_UNIT=rpanel.service + _SYSTEMD_UNIT=nginx.service \
+      _SYSTEMD_UNIT=rpanel.service SYSLOG_IDENTIFIER=rpanel \
+      + UNIT=rpanel.service + UNIT=nginx.service + UNIT=mariadb.service + UNIT=mysql.service \
+      + UNIT=redis-server.service + UNIT=redis.service + UNIT=cron.service + UNIT=crond.service \
+      + _SYSTEMD_UNIT=nginx.service \
       + _SYSTEMD_UNIT=mariadb.service + _SYSTEMD_UNIT=mysql.service \
       + _SYSTEMD_UNIT=redis-server.service + _SYSTEMD_UNIT=redis.service \
       + _SYSTEMD_UNIT=cron.service + _SYSTEMD_UNIT=crond.service \

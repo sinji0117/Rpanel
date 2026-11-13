@@ -5,6 +5,7 @@ import { get } from '../lib/api'
 import { ago } from '../lib/format'
 import { useFetch } from '../lib/useFetch'
 import { CopyButton } from './ui'
+import UpdateButton from './UpdateButton'
 
 export const UPDATE_CMD = 'sudo rpanel-update'
 
@@ -60,9 +61,14 @@ export function VersionRows() {
         {d?.error && <p className="text-[11px] text-ink-400">{d.error}</p>}
         {d?.checked_at && !d.error && <p className="text-[11px] text-ink-400">{t('{when} 확인', { when: ago(d.checked_at) })}</p>}
         {d?.update_available && (
-          <p className="flex flex-wrap items-center gap-1.5 text-[11px] text-ink-300">
-            {t('서버에서 실행:')} <span className="kbd whitespace-nowrap">{UPDATE_CMD}</span> <CopyButton text={UPDATE_CMD} />
-          </p>
+          <>
+            <div>
+              <UpdateButton latest={d.latest} />
+            </div>
+            <p className="flex flex-wrap items-center gap-1.5 text-[11px] text-ink-300">
+              {t('또는 서버에서 실행:')} <span className="kbd whitespace-nowrap">{UPDATE_CMD}</span> <CopyButton text={UPDATE_CMD} />
+            </p>
+          </>
         )}
       </dd>
     </>

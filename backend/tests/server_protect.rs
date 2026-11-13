@@ -6,7 +6,7 @@
 //!
 //! 관리자가 겪는 순서대로 검사합니다:
 //!   보안 점검(처음) → fail2ban 켜기 → 자동 보안 업데이트 켜기 → 보안 점검 반영 확인
-//!   → 바이러스 검사 설치·검사·알림·격리·되돌리기·삭제·예약 → 접속자 실제 IP → 서버 재시작
+//!   → 바이러스 검사 설치·검사·알림·격리·되돌리기·삭제·예약 → 접속자 실제 IP → 서버 재시작 → 패널 업데이트
 //!   → 보기 전용 계정은 모두 거부 → 감사 기록 · 알림
 //! 가짜 서버가 받은 root 명령(인자)도 하나하나 확인합니다. 환경변수가 없으면 건너뜁니다.
 //! ⚠ 테스트 DB 와 Redis DB 의 모든 데이터를 지웁니다.
@@ -57,6 +57,8 @@ struct Server {
     av_schedule: String,
     realip: Option<String>,
     reboot_scheduled: bool,
+    update_running: bool,
+    update_state: Vec<String>,
 }
 
 fn now() -> i64 {
@@ -224,6 +226,28 @@ impl Server {
                 }
                 self.reboot_scheduled = true;
                 "OK reboot in 10s\n".into()
+            }
+            "panel-update-status" => {
+                let mut o = format!(
+                    "running={}\ninstalled=v0.20.1 2026-11-13 584119c\n",
+                    b(self.update_running)
+                );
+                for l in &self.update_state {
+                    o += &format!("{l}\n");
+                }
+                o
+            }
+            "panel-update-log" => "▶ 업데이트 [##########--------------------] 1/3  새 버전 확인\n".into(),
+            "panel-update-start" => {
+                if self.update_running {
+                    return Err("이미 업데이트 중입니다".into());
+                }
+                self.update_running = true;
+                self.update_state = vec![
+                    format!("started={}", now()),
+                    "from=v0.20.1 2026-11-13 584119c".into(),
+                ];
+                "OK started\n".into()
             }
             "server-reboot-cancel" => {
                 if !self.reboot_scheduled {
@@ -918,6 +942,67 @@ async fn server_protection_scenario() {
         "예약된 재시작이 없습니다",
     );
 
+    // ── 7-1. 패널 업데이트: 비밀번호 확인 · 진행 상황 · 중복 거부 · 끝나면 결과 알림 한 번 ──
+    let up = ok(ctx.get("/api/system/update", t).await, "update status");
+    assert_eq!(up["status"], "none");
+    assert_eq!(up["current"], env!("CARGO_PKG_VERSION"));
+    bad(
+        ctx.post(
+            "/api/system/update",
+            t,
+            json!({"password":"wrong-password"}),
+        )
+        .await,
+        "비밀번호",
+    );
+    assert!(
+        calls_of("panel-update-start").is_empty(),
+        "비밀번호가 틀리면 서버까지 가면 안 됨"
+    );
+    let up = ok(
+        ctx.post(
+            "/api/system/update",
+            t,
+            json!({"password":"correct-horse-1"}),
+        )
+        .await,
+        "update start",
+    );
+    assert_eq!(up["status"], "running");
+    assert!(up["log"].as_str().unwrap().contains("새 버전 확인"));
+    bad(
+        ctx.post(
+            "/api/system/update",
+            t,
+            json!({"password":"correct-horse-1"}),
+        )
+        .await,
+        "이미 업데이트 중",
+    );
+    assert!(
+        !rpanel::routes::protect::update_watch_once(&state).await,
+        "진행 중에는 알리지 않음"
+    );
+    {
+        // 업데이트 끝 (새 버전으로)
+        let mut sv = server.lock().unwrap();
+        sv.update_running = false;
+        sv.update_state.push(format!("finished={}", now()));
+        sv.update_state.push("rc=0".into());
+        sv.update_state.push("to=v0.21.0 2026-11-13 abc1234".into());
+    }
+    let up = ok(ctx.get("/api/system/update", t).await, "update done");
+    assert_eq!(up["status"], "done");
+    assert_eq!(up["to"], "v0.21.0 2026-11-13 abc1234");
+    assert!(
+        rpanel::routes::protect::update_watch_once(&state).await,
+        "끝나면 알림"
+    );
+    assert!(
+        !rpanel::routes::protect::update_watch_once(&state).await,
+        "같은 업데이트는 한 번만"
+    );
+
     // ── 8. 보기 전용 계정: 상태는 볼 수 있고(패널 전체 규칙), 바꾸는 요청은 모두 거부 ──
     let r = ctx
         .post(
@@ -942,6 +1027,7 @@ async fn server_protection_scenario() {
         "/api/security/updates",
         "/api/security/antivirus",
         "/api/system/reboot",
+        "/api/system/update",
     ] {
         assert_eq!(
             ctx.get(uri, &viewer).await.status,
@@ -980,6 +1066,11 @@ async fn server_protection_scenario() {
         (
             Method::POST,
             "/api/system/reboot",
+            Some(json!({"password":"viewer-pass-123"})),
+        ),
+        (
+            Method::POST,
+            "/api/system/update",
             Some(json!({"password":"viewer-pass-123"})),
         ),
     ] {
@@ -1034,6 +1125,8 @@ async fn server_protection_scenario() {
         "system.reboot_denied",
         "system.reboot",
         "system.reboot_cancel",
+        "system.update_denied",
+        "system.update",
     ] {
         assert!(actions.contains(&want), "audit missing {want}: {actions:?}");
     }
@@ -1061,6 +1154,8 @@ async fn server_protection_scenario() {
         "바이러스 검사에서 감염 파일 {n}개를 찾았습니다 ({target})",
         "패널 접속자 IP 확인 방식을 바꿨습니다",
         "서버를 재시작합니다",
+        "패널 업데이트를 시작했습니다",
+        "패널을 {to} 로 업데이트했습니다",
     ] {
         assert!(
             titles.contains(&want),

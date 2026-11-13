@@ -1866,7 +1866,7 @@ av_installed() { command -v clamscan >/dev/null; }
 # 패널 서비스의 격리(ProtectHome · PrivateTmp) 안에서 불렸으면, 같은 명령을 격리 밖에서 다시 실행
 # (sudo 로 부른 helper 는 /home · /tmp 가 비어 보여 사이트 파일을 옮길 수 없음)
 run_outside() {
-  [[ -z "${RPANEL_OUTSIDE:-}" && -z "${RPANEL_TEST_AV:-}" ]] || return 0
+  [[ -z "${RPANEL_OUTSIDE:-}" && -z "${RPANEL_TEST_AV:-}${RPANEL_TEST_SSHD_CONF:-}" ]] || return 0
   local me init
   me="$(readlink /proc/self/ns/mnt 2>/dev/null)" || return 0
   init="$(readlink /proc/1/ns/mnt 2>/dev/null)" || return 0
@@ -1909,15 +1909,31 @@ av_status() {
       [[ -n "$f" ]] && echo "db_time=$(stat -c %Y "$f")"
     else
       echo db_ready=0
+      # 서명을 못 받는 이유 (freshclam 기록의 마지막 오류)
+      local fl=/var/log/clamav/freshclam.log
+      [[ -f $fl ]] && grep -E 'ERROR|WARNING|Can.t|failed|403|429|blocked|cool-down' "$fl" | tail -n 3 \
+        | sed -E 's/[^[:print:]\t]//g' | cut -c1-300 | sed 's/^/freshclam_error=/' || true
     fi
   fi
-  if systemctl is-active --quiet "$AV_UNIT" 2>/dev/null; then echo running=1; else echo running=0; fi
+  local running=0
+  if systemctl is-active --quiet "$AV_UNIT" 2>/dev/null; then running=1; fi
+  echo "running=$running"
+  if (( running )); then
+    [[ -f "$AV/progress" ]] && echo "progress.done=$(head -c 20 "$AV/progress" | tr -cd 0-9)"
+    [[ -f "$AV/total" ]] && echo "progress.total=$(head -c 20 "$AV/total" | tr -cd 0-9)"
+  elif [[ -f "$AV/state" ]] && grep -qx 'status=running' "$AV/state"; then
+    # 검사 유닛은 끝났는데 결과를 못 남김 = 중간에 끊김 (메모리 부족 · 서버 재시작 · 강제 종료)
+    local keep=(); mapfile -t keep < <(grep -E '^(started|target|by|quick)=' "$AV/state" || true)
+    local why=unknown
+    if journalctl -u "$AV_UNIT" -n 50 --no-pager -o cat 2>/dev/null | grep -iE 'oom|out of memory|memory\.max' >/dev/null; then why=oom; fi
+    av_state_set "${keep[@]}" "finished=$(date +%s)" "status=interrupted" "reason=$why" "infected=0" "scanned=$(head -c 20 "$AV/progress" 2>/dev/null | tr -cd 0-9)"
+  fi
   if [[ -f $AV_TIMER ]] && systemctl is-enabled --quiet rpanel-avscan-scheduled.timer 2>/dev/null; then
     echo "schedule=$(sed -nE 's/^# rpanel-schedule: (daily|weekly) ([0-9:]{5})$/\1 \2/p' "$AV_TIMER" | head -n1)"
   else
     echo "schedule=off"
   fi
-  [[ -f "$AV/state" ]] && sed -nE 's/^(started|finished|target|status|infected|scanned|data_mb|errors|by)=(.*)$/last.\1=\2/p' "$AV/state"
+  [[ -f "$AV/state" ]] && sed -nE 's/^(started|finished|target|status|infected|scanned|data_mb|errors|by|quick|reason)=(.*)$/last.\1=\2/p' "$AV/state"
   # 감염 파일 (마지막 검사) — found=<번호>\t<지금 있음 0|1>\t<서명>\t<경로>
   if [[ -f "$AV/found" ]]; then
     local n=0 path sig
@@ -1943,39 +1959,68 @@ av_install() {
   echo "OK clamav"
 }
 
-# av-scan <all|slug> [by] — 뒤에서 검사 시작
+# av-scan <all|slug> [by] [quick 1|0] — 뒤에서 검사 시작
 av_scan() {
-  local target="${1:-}" by="${2:-panel}"
+  local target="${1:-}" by="${2:-panel}" quick="${3:-1}"
   [[ "$target" == all ]] || valid_slug "$target"
   [[ "$by" =~ ^(panel|schedule)$ ]] || die "invalid caller"
+  [[ "$quick" == 0 || "$quick" == 1 ]] || die "quick 은 0 또는 1"
   av_installed || die "ClamAV 가 설치되어 있지 않습니다"
   av_db_ready || die "바이러스 서명을 아직 받는 중입니다. 몇 분 뒤 다시 하세요 (서명 업데이트 상태 확인)"
   systemctl is-active --quiet "$AV_UNIT" 2>/dev/null && die "이미 검사 중입니다"
   install -d -m 0700 -o root -g root "$AV" "$AV_Q"
   systemctl reset-failed "$AV_UNIT" >/dev/null 2>&1 || true
+  # I/O 는 idle 이 아니라 best-effort 최저(7): 바쁜 서버에서 idle 이면 디스크를 거의 못 받아 멈춘 것처럼 보임
   systemd-run --quiet --unit="$AV_UNIT" --collect \
-    -p Nice=19 -p IOSchedulingClass=idle -p CPUQuota=80% -p MemoryMax=3G \
-    /usr/local/lib/rpanel/rpanel-helper av-scan-run "$target" "$by" \
+    -p Nice=19 -p IOSchedulingClass=best-effort -p IOSchedulingPriority=7 -p CPUQuota=80% -p MemoryMax=3G \
+    /usr/local/lib/rpanel/rpanel-helper av-scan-run "$target" "$by" "$quick" \
     || die "검사를 시작하지 못했습니다"
   echo "OK started $target"
 }
 
-# (rpanel-avscan 유닛 안에서) 실제 검사
+# 빠른 검사에서 건너뛰는 폴더 (웹셸이 거의 없고 파일이 아주 많음): 의존성 · 저장소 기록 · 빌드 결과 · 캐시
+AV_SKIP_DIRS="node_modules .git target .cache __pycache__"
+
+# (rpanel-avscan 유닛 안에서) 실제 검사 — 진행 상황은 $AV/progress (검사한 파일 수)
 av_scan_run() {
-  local target="$1" by="${2:-panel}" log="$AV/last.log" rc=0 paths=() p
+  local target="$1" by="${2:-panel}" quick="${3:-1}" log="$AV/last.log" rc=0 paths=() d
   [[ "$target" == all ]] || valid_slug "$target"
   [[ "$by" =~ ^(panel|schedule)$ ]] || die "invalid caller"
+  [[ "$quick" == 0 || "$quick" == 1 ]] || die "quick 은 0 또는 1"
   mapfile -t paths < <(av_targets "$target")
   local started; started="$(date +%s)"
   if (( ${#paths[@]} == 0 )); then
     av_state_set "started=$started" "finished=$started" "target=$target" "status=error" "infected=0" "scanned=0" "by=$by"
     die "검사할 폴더가 없습니다: $target"
   fi
-  av_state_set "started=$started" "target=$target" "status=running" "by=$by"
-  : > "$AV/found"
-  clamscan -r -i --stdout --cross-fs=yes --follow-dir-symlinks=0 --follow-file-symlinks=0 \
-    --max-filesize=100M --max-scansize=400M --exclude-dir="^$AV_Q" \
-    "${paths[@]}" > "$log" 2>&1 || rc=$?
+  av_state_set "started=$started" "target=$target" "status=running" "by=$by" "quick=$quick"
+  : > "$AV/found"; rm -f "$AV/progress" "$AV/total"
+  local excl=(--exclude-dir="^$AV_Q") prune=()
+  if [[ $quick == 1 ]]; then
+    for d in $AV_SKIP_DIRS; do
+      excl+=(--exclude-dir="/${d//./\\.}\$")
+      prune+=(-name "$d" -o)
+    done
+  fi
+  # 1) 파일 수 세기 (진행률용, 최대 2분)
+  if (( ${#prune[@]} )); then
+    timeout 120 find "${paths[@]}" -xdev \( -type d \( "${prune[@]:0:${#prune[@]}-1}" \) -prune \) -o -type f -print 2>/dev/null | wc -l > "$AV/total.tmp" || true
+  else
+    timeout 120 find "${paths[@]}" -xdev -type f 2>/dev/null | wc -l > "$AV/total.tmp" || true
+  fi
+  mv -f "$AV/total.tmp" "$AV/total" 2>/dev/null || true
+  # 2) 검사 — 파일마다 한 줄이 나오면 세어서 progress 에, OK 가 아닌 줄만 기록에
+  set +e
+  clamscan -r --stdout --cross-fs=yes --follow-dir-symlinks=0 --follow-file-symlinks=0 \
+    --max-filesize=100M --max-scansize=400M "${excl[@]}" "${paths[@]}" 2>&1 \
+    | awk -v prog="$AV/progress" -v out="$log" '
+        /^\/.*: (Excluded|Symbolic link)$/ { next }
+        /^\// { n++; if (n % 200 == 0) { print n > prog; close(prog) } }
+        /^\/.*: (OK|Empty file)$/ { next }
+        { print > out }
+        END { print n + 0 > prog; close(prog) }'
+  rc=${PIPESTATUS[0]}
+  set -e
   # "경로: 서명 FOUND" → found (서명\t경로)
   sed -nE 's/^(\/.*): (.+) FOUND$/\2\t\1/p' "$log" > "$AV/found" || true
   local infected scanned data errors status finished
@@ -1990,7 +2035,7 @@ av_scan_run() {
     *) if (( infected > 0 )); then status=infected; else status=error; fi ;;
   esac
   av_state_set "started=$started" "finished=$finished" "target=$target" "status=$status" \
-    "infected=$infected" "scanned=${scanned:-0}" "data_mb=${data:-}" "errors=$errors" "by=$by"
+    "infected=$infected" "scanned=${scanned:-0}" "data_mb=${data:-}" "errors=$errors" "by=$by" "quick=$quick"
   printf '%s\t%s\t%s\t%s\t%s\n' "$finished" "$target" "$status" "$infected" "${scanned:-0}" >> "$AV/history"
   tail -n 200 "$AV/history" > "$AV/history.tmp" && mv -f "$AV/history.tmp" "$AV/history"
   logger -p auth.notice -t rpanel-av "scan $target: $status (infected=$infected files=${scanned:-0})" 2>/dev/null || true
@@ -2138,6 +2183,284 @@ server_reboot_cancel() {
   systemctl stop "$REBOOT_UNIT.timer"
   logger -p auth.notice -t rpanel "server reboot cancelled from panel" 2>/dev/null || true
   echo "OK cancelled"
+}
+
+# ── 서버 SSH: 포트 · 로그인 방식 · 관리 계정 SSH 키 ──
+# 설정은 /etc/ssh/sshd_config.d/05-rpanel.conf 하나. sshd 는 같은 설정이 여러 번 나오면 처음 것을 쓰고,
+# sshd_config.d 는 이름 순으로 읽으므로 05- 가 클라우드 기본값(50-cloud-init.conf 등)보다 앞섭니다.
+# 비밀번호 로그인을 꺼도 사이트 계정(rpanel-sites 그룹, SFTP)은 비밀번호를 쓸 수 있게 둘 수 있습니다.
+
+SSHD_CONF="${RPANEL_TEST_SSHD_CONF:-/etc/ssh/sshd_config.d/05-rpanel.conf}"
+SSH_KEY_RE='^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) [A-Za-z0-9+/]{16,8192}={0,3}( [ -~]{0,200})?$'
+
+# 관리 계정: root 와 sudo · admin 그룹 사람들 (사이트 계정 제외)
+ssh_admin_users() {
+  echo root
+  local g u
+  for g in sudo admin wheel; do
+    getent group "$g" 2>/dev/null | cut -d: -f4 | tr ',' '\n'
+  done | while read -r u; do
+    [[ -n "$u" ]] || continue
+    id -nG "$u" 2>/dev/null | tr ' ' '\n' | grep -x "$SITES_GROUP" >/dev/null && continue
+    echo "$u"
+  done | sort -u | grep -vx root || true
+}
+
+ssh_admin_valid() {
+  local u="${1:-}"
+  [[ "$u" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "잘못된 계정 이름: $u"
+  ssh_admin_users | grep -x "$u" >/dev/null || die "관리 계정(root · sudo 그룹)이 아닙니다: $u — 사이트 계정의 키는 사이트 › 계정에서 관리합니다"
+}
+
+ssh_home() { getent passwd "$1" | cut -d: -f6; }
+
+ssh_auth_file() {
+  local h; h="$(ssh_home "$1")"
+  [[ -n "$h" && -d "$h" ]] || die "홈 폴더가 없습니다: $1"
+  echo "$h/.ssh/authorized_keys"
+}
+
+# 키 한 줄의 지문 (SHA256:…) · 형식이 틀리면 빈 줄
+ssh_fp() { ssh-keygen -lf /dev/stdin <<<"$1" 2>/dev/null | awk '{print $2}' || true; }
+
+ssh_key_count() {
+  local f; f="$(ssh_auth_file "$1" 2>/dev/null)" || { echo 0; return 0; }
+  [[ -f "$f" ]] || { echo 0; return 0; }
+  grep -cE '^(ssh-|ecdsa-|sk-)' "$f" 2>/dev/null || true
+}
+
+ssh_status() {
+  echo "port=$(ssh_port)"
+  local t; t="$(sshd -T 2>/dev/null || true)"
+  echo "password=$(awk '$1=="passwordauthentication"{print $2; exit}' <<<"$t")"
+  echo "root_login=$(awk '$1=="permitrootlogin"{print $2; exit}' <<<"$t")"
+  echo "pubkey=$(awk '$1=="pubkeyauthentication"{print $2; exit}' <<<"$t")"
+  if [[ -f "$SSHD_CONF" ]] && head -n1 "$SSHD_CONF" | grep "^$MARK" >/dev/null; then
+    echo managed=1
+    if grep -E "^Match Group $SITES_GROUP" "$SSHD_CONF" >/dev/null; then echo sites_password=1; else echo sites_password=0; fi
+  else
+    echo managed=0
+  fi
+  if systemctl is-active --quiet ssh.socket 2>/dev/null; then echo socket=1; else echo socket=0; fi
+  if ufw status 2>/dev/null | grep '^Status: active' >/dev/null; then echo ufw=1; else echo ufw=0; fi
+  local u
+  while read -r u; do
+    [[ -n "$u" ]] && echo "admin=$u"$'\t'"$(ssh_key_count "$u")"
+  done < <(ssh_admin_users)
+  return 0
+}
+
+# ssh-keys <계정> → key=<번호>\t<종류>\t<지문>\t<설명>
+ssh_keys() {
+  ssh_admin_valid "$1"
+  local f n=0 line fp; f="$(ssh_auth_file "$1")"
+  [[ -f "$f" ]] || return 0
+  while IFS= read -r line; do
+    [[ "$line" =~ ^(ssh-|ecdsa-|sk-) ]] || continue
+    n=$((n + 1)); (( n <= 100 )) || break
+    fp="$(ssh_fp "$line")"
+    local type comment
+    type="$(cut -d' ' -f1 <<<"$line")"
+    comment="$(cut -d' ' -f3- <<<"$line" | tr -d '\t' | cut -c1-120)"
+    echo "key=$n"$'\t'"$type"$'\t'"${fp:-?}"$'\t'"$comment"
+  done < "$f"
+}
+
+# ssh-key-add <계정> <공개 키 한 줄>
+ssh_key_add() {
+  local u="$1" key="${2:-}"
+  ssh_admin_valid "$u"
+  key="$(tr -d '\r' <<<"$key" | sed -E 's/^\s+|\s+$//g')"
+  [[ "$key" != *$'\n'* && ${#key} -le 9000 ]] || die "키는 한 줄이어야 합니다"
+  [[ "$key" =~ $SSH_KEY_RE ]] || die "공개 키 형식이 아닙니다 (ssh-ed25519 AAAA… 처럼 .pub 파일 한 줄 · 개인 키나 옵션은 안 됨)"
+  local fp; fp="$(ssh_fp "$key")"
+  [[ -n "$fp" ]] || die "열 수 없는 키입니다 (복사하다 잘렸는지 확인하세요)"
+  local h f; h="$(ssh_home "$u")"; f="$(ssh_auth_file "$u")"
+  local grp; grp="$(id -gn "$u")"
+  install -d -m 0700 -o "$u" -g "$grp" "$h/.ssh"
+  [[ -f "$f" ]] || install -m 0600 -o "$u" -g "$grp" /dev/null "$f"
+  [[ ! -L "$f" ]] || die "authorized_keys 가 링크입니다: $f"
+  local line
+  while IFS= read -r line; do
+    [[ "$line" =~ ^(ssh-|ecdsa-|sk-) ]] || continue
+    [[ "$(ssh_fp "$line")" == "$fp" ]] && die "이미 등록된 키입니다 ($fp)"
+  done < "$f"
+  [[ -s "$f" && -n "$(tail -c1 "$f")" ]] && echo >> "$f"
+  echo "$key" >> "$f"
+  chown "$u:$grp" "$f"; chmod 0600 "$f"
+  logger -p auth.notice -t rpanel "ssh key added for $u ($fp)" 2>/dev/null || true
+  echo "OK $fp"
+}
+
+# ssh-key-remove <계정> <지문 SHA256:…>
+ssh_key_remove() {
+  local u="$1" fp="${2:-}"
+  ssh_admin_valid "$u"
+  [[ "$fp" =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]] || die "잘못된 지문: $fp"
+  local f; f="$(ssh_auth_file "$u")"
+  [[ -f "$f" && ! -L "$f" ]] || die "등록된 키가 없습니다"
+  # 비밀번호 로그인이 꺼져 있으면 마지막 키는 지우지 않음 (잠김 방지)
+  local pw; pw="$(sshd -T 2>/dev/null | awk '$1=="passwordauthentication"{print $2; exit}')" || true
+  local tmp kept=0 removed=0 line
+  tmp="$(mktemp)"
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" =~ ^(ssh-|ecdsa-|sk-) && "$(ssh_fp "$line")" == "$fp" ]]; then removed=$((removed + 1)); continue; fi
+    [[ "$line" =~ ^(ssh-|ecdsa-|sk-) ]] && kept=$((kept + 1))
+    printf '%s\n' "$line" >> "$tmp"
+  done < "$f"
+  (( removed > 0 )) || { rm -f "$tmp"; die "그 키가 없습니다: $fp"; }
+  if [[ "$pw" == no ]] && (( kept == 0 )) && [[ "$(ssh_keys_total_except "$u")" == 0 ]]; then
+    rm -f "$tmp"; die "비밀번호 로그인이 꺼져 있어 마지막 키는 지울 수 없습니다 (서버에 들어갈 방법이 없어짐). 먼저 다른 키를 등록하세요"
+  fi
+  cat "$tmp" > "$f"; rm -f "$tmp"
+  logger -p auth.notice -t rpanel "ssh key removed for $u ($fp)" 2>/dev/null || true
+  echo "OK removed"
+}
+
+# 다른 관리 계정들의 키 수 합
+ssh_keys_total_except() {
+  local skip="$1" u n=0
+  while read -r u; do
+    [[ -n "$u" && "$u" != "$skip" ]] || continue
+    n=$(( n + $(ssh_key_count "$u") ))
+  done < <(ssh_admin_users)
+  echo "$n"
+}
+
+# 포트가 다른 프로그램 것인지
+ssh_port_busy() {
+  local p="$1" line
+  line="$(ss -Hltnp "sport = :$p" 2>/dev/null | head -n1)" || true
+  [[ -n "$line" && "$line" != *'"sshd"'* && "$line" != *'"systemd"'* ]]
+}
+
+# ssh-conf <포트> <password yes|no> <root prohibit-password|no|yes> <sites_password 1|0> → 설정 파일 내용
+ssh_conf() {
+  local port="$1" pw="$2" root="$3" sites="$4"
+  valid_int_range "$port" 1 65535 "SSH 포트"
+  port=$((10#$port))
+  [[ "$pw" == yes || "$pw" == no ]] || die "password 는 yes 또는 no"
+  [[ "$root" =~ ^(prohibit-password|no|yes)$ ]] || die "root 로그인은 prohibit-password · no · yes 중 하나"
+  [[ "$sites" == 0 || "$sites" == 1 ]] || die "sites_password 는 0 또는 1"
+  [[ "$pw" == no && "$root" == yes ]] && die "비밀번호 로그인을 끄면 root 는 키로만(prohibit-password) 또는 막기(no)를 고르세요"
+  echo "$MARK — 서버 SSH 설정 (보안 › SSH 에서 바꿉니다)"
+  echo "Port $port"
+  echo "PubkeyAuthentication yes"
+  echo "PasswordAuthentication $pw"
+  [[ "$pw" == no ]] && echo "KbdInteractiveAuthentication no"
+  echo "PermitRootLogin $root"
+  if [[ "$pw" == no && "$sites" == 1 ]]; then
+    echo ""
+    echo "# 사이트 계정(SFTP)은 비밀번호로도 로그인"
+    echo "Match Group $SITES_GROUP"
+    echo "    PasswordAuthentication yes"
+  fi
+}
+
+ssh_apply() {
+  systemctl daemon-reload
+  if systemctl is-enabled --quiet ssh.socket 2>/dev/null || systemctl is-active --quiet ssh.socket 2>/dev/null; then
+    systemctl restart ssh.socket
+  fi
+  # ssh.service 는 KillMode=process 라 지금 연결된 세션은 끊기지 않음
+  if systemctl is-active --quiet ssh.service 2>/dev/null || ! systemctl is-active --quiet ssh.socket 2>/dev/null; then
+    systemctl restart ssh.service 2>/dev/null || systemctl restart sshd 2>/dev/null || true
+  fi
+}
+
+# ssh-config <포트> <password yes|no> <root …> <sites_password 1|0>
+ssh_config() {
+  local port="$1" pw="$2" root="$3" sites="$4"
+  local tmp; tmp="$(mktemp)"; ssh_conf "$@" > "$tmp"
+  port=$((10#$port))
+  if [[ -n "${RPANEL_TEST_SSHD_CONF:-}" ]]; then install -m 0644 "$tmp" "$SSHD_CONF"; rm -f "$tmp"; echo "OK ssh (test)"; return 0; fi
+  local old; old="$(ssh_port)"
+  if [[ "$port" != "$old" ]]; then
+    case "$port" in 80|443|3306|6379|8090|27017) rm -f "$tmp"; die "다른 서비스가 쓰는 포트입니다: $port" ;; esac
+    [[ "$port" == "$(panel_port)" ]] && { rm -f "$tmp"; die "패널 포트입니다: $port"; }
+    ssh_port_busy "$port" && { rm -f "$tmp"; die "이미 다른 프로그램이 쓰는 포트입니다: $port"; }
+  fi
+  # 잠김 방지: 비밀번호를 끄려면 들어갈 수 있는 관리 계정에 키가 있어야 함
+  if [[ "$pw" == no ]]; then
+    local ok=0 u n
+    while read -r u; do
+      [[ -n "$u" ]] || continue
+      [[ "$u" == root && "$root" == no ]] && continue
+      n="$(ssh_key_count "$u")"; (( n > 0 )) && ok=1
+    done < <(ssh_admin_users)
+    (( ok )) || { rm -f "$tmp"; die "SSH 키가 등록된 관리 계정이 없어 비밀번호 로그인을 끌 수 없습니다 (끄면 서버에 들어갈 수 없음). 먼저 키를 등록하세요"; }
+  fi
+  # 새 포트를 방화벽에서 먼저 열기 (옛 포트는 그대로 — 새 포트로 접속되는 것을 확인한 뒤 방화벽에서 닫으세요)
+  if [[ "$port" != "$old" ]] && ufw status 2>/dev/null | grep '^Status: active' >/dev/null; then
+    ufw allow proto tcp to any port "$port" comment 'SSH (rpanel)' >/dev/null || { rm -f "$tmp"; die "방화벽에서 $port 를 열지 못했습니다"; }
+  fi
+  local backup=""
+  [[ -f "$SSHD_CONF" ]] && { backup="$(mktemp)"; cp -p "$SSHD_CONF" "$backup"; }
+  install -d -m 0755 /etc/ssh/sshd_config.d
+  install -m 0644 -o root -g root "$tmp" "$SSHD_CONF"; rm -f "$tmp"
+  restore() {
+    if [[ -n "$backup" ]]; then mv -f "$backup" "$SSHD_CONF"; else rm -f "$SSHD_CONF"; fi
+    ssh_apply >/dev/null 2>&1 || true
+  }
+  if ! sshd -t 2>/dev/null; then
+    local err; err="$(sshd -t 2>&1 | tail -n 2)"; restore
+    die "sshd 설정 확인 실패 — 되돌렸습니다: $err"
+  fi
+  # 실제로 적용된 값이 우리가 쓴 값인지 (다른 설정 파일이 앞에서 덮지 않는지)
+  local eff; eff="$(sshd -T 2>/dev/null)"
+  if ! grep -qx "port $port" <<<"$eff" || ! grep -qx "passwordauthentication $pw" <<<"$eff"; then
+    restore
+    die "다른 sshd 설정 파일이 먼저 적용되어 바꿀 수 없습니다 (/etc/ssh/sshd_config 맨 위의 Include 를 확인하세요)"
+  fi
+  ssh_apply
+  local up=0
+  for _ in $(seq 1 20); do
+    ss -Hltn "sport = :$port" 2>/dev/null | grep . >/dev/null && { up=1; break; }
+    sleep 0.5
+  done
+  if (( ! up )); then
+    restore
+    die "sshd 가 포트 $port 에서 열리지 않아 되돌렸습니다 (journalctl -u ssh)"
+  fi
+  rm -f "$backup"
+  # fail2ban 도 새 포트로
+  if [[ -f "$F2B_CONF" ]] && head -n1 "$F2B_CONF" | grep "^$MARK" >/dev/null && [[ "$port" != "$old" ]]; then
+    sed -i -E "/^\[sshd\]/,/^\[/ s/^port( *)= .*/port\1= $port/" "$F2B_CONF"
+    command -v fail2ban-client >/dev/null && fail2ban-client reload >/dev/null 2>&1 || true
+  fi
+  logger -p auth.notice -t rpanel "sshd config from panel: port=$port password=$pw root=$root sites_password=$sites" 2>/dev/null || true
+  echo "OK ssh port=$port password=$pw"
+}
+
+# ── 앞단 프록시가 처리하는 HTTPS 확인 ──
+# tls-check <도메인> [접속할 IP|none] — 그 도메인 이름(SNI)으로 443 에 접속해 인증서를 확인.
+# 접속할 IP 를 주면 DNS 대신 그 주소(앞단 프록시)로 바로 접속합니다 (공유기 NAT 안에서도 확인되게).
+tls_check() {
+  local dom="${1:-}" via="${2:-none}" host
+  valid_domain "$dom"
+  if [[ "$via" == none ]]; then host="$dom"
+  else
+    f2b_ip "$via"
+    if [[ "$via" == *:* ]]; then host="[$via]"; else host="$via"; fi
+  fi
+  local raw rc=0
+  raw="$(timeout 12 openssl s_client -connect "$host:443" -servername "$dom" -verify_hostname "$dom" </dev/null 2>&1)" || rc=$?
+  local pem; pem="$(sed -n '/-----BEGIN CERTIFICATE-----/,/-----END CERTIFICATE-----/p' <<<"$raw" | sed '/-----END CERTIFICATE-----/q')"
+  if [[ -z "$pem" ]]; then
+    echo ok=0
+    if (( rc == 124 )); then echo "error=시간 초과 ($host:443 에 연결되지 않음)"
+    elif grep -qiE 'connect:|Connection refused|errno' <<<"$raw"; then echo "error=연결 안 됨 ($host:443)"
+    else echo "error=$(grep -iE 'error|alert' <<<"$raw" | head -n1 | cut -c1-200)"; fi
+    return 0
+  fi
+  local code; code="$(sed -nE 's/^ *Verify return code: ([0-9]+) \((.*)\)$/\1 \2/p' <<<"$raw" | tail -n1)"
+  local end issuer
+  end="$(openssl x509 -noout -enddate <<<"$pem" 2>/dev/null | cut -d= -f2-)"
+  issuer="$(openssl x509 -noout -issuer -nameopt multiline <<<"$pem" 2>/dev/null | sed -nE 's/^ *(organizationName|commonName) *= *//p' | head -n1 | cut -c1-120)"
+  if [[ "${code%% *}" == 0 ]]; then echo ok=1; else echo ok=0; echo "error=인증서 확인 실패: ${code#* }"; fi
+  echo "not_after=$(date -u -d "$end" +%s 2>/dev/null || echo)"
+  echo "issuer=$issuer"
+  echo "via=$host"
 }
 
 # ── 패널 업데이트 (화면의 '지금 업데이트') ──
@@ -2838,11 +3161,11 @@ case "$cmd" in
   autoupdate-log)      au_log "${1:-200}" ;;
   av-status)           run_outside "$cmd" "$@"; av_status ;;
   av-install)          av_install ;;
-  av-scan)             av_scan "${1:-}" "${2:-panel}" ;;
+  av-scan)             av_scan "${1:-}" "${2:-panel}" "${3:-1}" ;;
   av-scan-run)
     # rpanel-avscan 유닛(systemd-run)에서만 — 패널이 직접 부르면 거부
     [[ "${INVOCATION_ID:-}" =~ ^[0-9a-f]{32}$ && -z "${SUDO_USER:-}" ]] || die "av-scan-run 은 av-scan 으로 시작하세요"
-    av_scan_run "${1:-}" "${2:-panel}" ;;
+    av_scan_run "${1:-}" "${2:-panel}" "${3:-1}" ;;
   av-cancel)           av_cancel ;;
   av-update-db)        av_update_db ;;
   av-schedule)         av_schedule "${1:-}" "${2:-03:30}" ;;
@@ -2856,6 +3179,13 @@ case "$cmd" in
   panel-update-start)   panel_update_start ;;
   panel-update-status)  panel_update_status ;;
   panel-update-log)     panel_update_log "${1:-200}" ;;
+  ssh-port)             ssh_port ;;
+  tls-check)            tls_check "${1:-}" "${2:-none}" ;;
+  ssh-status)           run_outside "$cmd" "$@"; ssh_status ;;
+  ssh-keys)             run_outside "$cmd" "$@"; ssh_keys "${1:-}" ;;
+  ssh-key-add)          run_outside "$cmd" "$@"; ssh_key_add "${1:-}" "${2:-}" ;;
+  ssh-key-remove)       run_outside "$cmd" "$@"; ssh_key_remove "${1:-}" "${2:-}" ;;
+  ssh-config)           run_outside "$cmd" "$@"; ssh_config "${1:-}" "${2:-}" "${3:-}" "${4:-}" ;;
   panel-realip-status) panel_realip_status ;;
   runtime-remove)  runtime_remove "${1:-}" "${2:-}" ;;
   storage-set)     storage_set "${1:-}" "${2:-}" ;;
@@ -2875,7 +3205,7 @@ case "$cmd" in
     echo "purged $1"
     ;;
   *)
-    die "usage: rpanel-helper prepare-app <slug> [dirs] | {install-unit|remove-unit|install-site|remove-site|purge-app} <slug> | svc {start|stop|restart} <slug> | status|journal <slug> | {install,remove,run}-cron|cron-status|cron-log <slug> <id> | db-{create,drop,password} <db> <user> | db-user-create <db> <user> <all|read> (pw stdin) | db-user-drop <db> <user> | db-user-password <db> <user> (pw stdin) | redis-user-set <user> <pattern> <rw|ro> (pw stdin) | redis-user-drop <user> | backup-db <slug> <db> <stamp> | backup-data <slug> <stamp> | restore-db <slug> <db> <file> | restore-data <slug> <file> | nginx-log <slug> access|error <lines> | site-create <slug> <user> <domain> <static|rust|python|node|java> | site-password <slug> (stdin) | site-account-create <slug> <user> <ssh|sftp> (pw stdin) | site-account-update <slug> <user> <ssh|sftp> <on|off> | site-account-password <slug> <user> (stdin) | site-account-keys <slug> <user> (stdin) | site-account-delete <slug> <user> | ssl-issue <slug> <email> <domain>... | ssl-custom|ssl-info|ssl-remove <slug> | backup-files <slug> <stamp> | restore-files <slug> <file> | backup-mongo <slug> <db> <stamp> | restore-mongo <slug> <db> <file> | runtime-install|runtime-remove <python|node|java|maven|gradle> <version> | system-log <panel|nginx|ssh|mariadb|redis> <lines> | system-events <count> | panel-domain-set <domain> <email> | panel-domain-remove | db-engine-upgrade|db-engine-downgrade <mariadb|mongodb|redis> <version> | panel-access <any|CIDR,...> | firewall-status | firewall-allow <port|a:b> <tcp|udp|any> <CIDR|any> | firewall-block <CIDR> | firewall-delete <num> [to] | firewall-enable | firewall-disable | security-scan | fail2ban-{status,disable} | fail2ban-enable <bantime> <findtime> <maxretry> <recidive 0|1> <CIDR,…|none> | fail2ban-unban <ip> | fail2ban-ban <sshd|recidive> <ip> | autoupdate-{status,run} | autoupdate-set <on|off> <security|all> <reboot 0|1> <HH:MM> <remove 0|1> | autoupdate-log <lines> | av-{status,install,cancel,update-db} | av-scan <all|slug> | av-schedule <off|daily|weekly> [HH:MM] | av-quarantine <n> <path> | av-restore|av-delete <id> | panel-realip <IP|CIDR|none> | panel-realip-status | server-reboot [secs] | server-reboot-{cancel,status} | panel-update-{start,status} | panel-update-log <lines> | storage-set <backups|projects> <path|default> | term-site <slug> | term-root <panel-user-id> | term-root-status"
+    die "usage: rpanel-helper prepare-app <slug> [dirs] | {install-unit|remove-unit|install-site|remove-site|purge-app} <slug> | svc {start|stop|restart} <slug> | status|journal <slug> | {install,remove,run}-cron|cron-status|cron-log <slug> <id> | db-{create,drop,password} <db> <user> | db-user-create <db> <user> <all|read> (pw stdin) | db-user-drop <db> <user> | db-user-password <db> <user> (pw stdin) | redis-user-set <user> <pattern> <rw|ro> (pw stdin) | redis-user-drop <user> | backup-db <slug> <db> <stamp> | backup-data <slug> <stamp> | restore-db <slug> <db> <file> | restore-data <slug> <file> | nginx-log <slug> access|error <lines> | site-create <slug> <user> <domain> <static|rust|python|node|java> | site-password <slug> (stdin) | site-account-create <slug> <user> <ssh|sftp> (pw stdin) | site-account-update <slug> <user> <ssh|sftp> <on|off> | site-account-password <slug> <user> (stdin) | site-account-keys <slug> <user> (stdin) | site-account-delete <slug> <user> | ssl-issue <slug> <email> <domain>... | ssl-custom|ssl-info|ssl-remove <slug> | backup-files <slug> <stamp> | restore-files <slug> <file> | backup-mongo <slug> <db> <stamp> | restore-mongo <slug> <db> <file> | runtime-install|runtime-remove <python|node|java|maven|gradle> <version> | system-log <panel|nginx|ssh|mariadb|redis> <lines> | system-events <count> | panel-domain-set <domain> <email> | panel-domain-remove | db-engine-upgrade|db-engine-downgrade <mariadb|mongodb|redis> <version> | panel-access <any|CIDR,...> | firewall-status | firewall-allow <port|a:b> <tcp|udp|any> <CIDR|any> | firewall-block <CIDR> | firewall-delete <num> [to] | firewall-enable | firewall-disable | security-scan | fail2ban-{status,disable} | fail2ban-enable <bantime> <findtime> <maxretry> <recidive 0|1> <CIDR,…|none> | fail2ban-unban <ip> | fail2ban-ban <sshd|recidive> <ip> | autoupdate-{status,run} | autoupdate-set <on|off> <security|all> <reboot 0|1> <HH:MM> <remove 0|1> | autoupdate-log <lines> | av-{status,install,cancel,update-db} | av-scan <all|slug> [panel|schedule] [quick 1|0] | av-schedule <off|daily|weekly> [HH:MM] | av-quarantine <n> <path> | av-restore|av-delete <id> | panel-realip <IP|CIDR|none> | panel-realip-status | server-reboot [secs] | server-reboot-{cancel,status} | panel-update-{start,status} | panel-update-log <lines> | tls-check <domain> [ip|none] | ssh-{port,status} | ssh-keys <user> | ssh-key-add <user> <key> | ssh-key-remove <user> <SHA256:…> | ssh-config <port> <password yes|no> <root prohibit-password|no|yes> <sites_password 1|0> | storage-set <backups|projects> <path|default> | term-site <slug> | term-root <panel-user-id> | term-root-status"
     ;;
 esac
 }

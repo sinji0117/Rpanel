@@ -35,6 +35,8 @@ export function createMockBackend({ needsSetup = false } = {}) {
     av: { installed: false, running: false, last: null, found: [], quarantine: [], schedule: { when: 'off', time: '03:30' } },
     realipProxy: null,
     reboot: false,
+    ssh: { port: 22, password_login: true, root_login: 'prohibit-password', sites_password: true, keys: { root: [], admin1: [] } },
+    edgeHttps: { enabled: false, via: 'auto', checked_at: null, results: {} },
     update: { status: 'none', running: false, started: null, finished: null, rc: null, from: '', to: '', log: '', polls: 0 },
     // 2단계 인증 (인증 앱 코드는 항상 123456 으로 가정)
     totp: { enabled: false, recovery: [] },
@@ -332,6 +334,7 @@ export function createMockBackend({ needsSetup = false } = {}) {
       mem_mb: 3900,
       swap_mb: 0,
       running: db.av.running,
+      progress: db.av.running ? db.av.progress ?? null : null,
       schedule: db.av.schedule,
       last: db.av.last,
       found: db.av.found,
@@ -378,6 +381,54 @@ export function createMockBackend({ needsSetup = false } = {}) {
       if (method === 'PUT') db.realipProxy = body.proxy || null
       const seen = db.realipProxy ? '203.0.113.9' : '10.0.0.10'
       return json(route, 200, { proxy: db.realipProxy, seen_ip: seen, seen_private: !db.realipProxy, forwarded: db.realipProxy ? null : '203.0.113.9', added_allow: null })
+    }
+    // ── 서버 SSH ──
+    const sshView = () => {
+      const x = db.ssh
+      const admins = Object.entries(x.keys).map(([user, keys]) => ({ user, keys }))
+      return { ...x, keys: undefined, admins, key_total: admins.reduce((n, a) => n + a.keys.length, 0), managed: true, socket: true, ufw: true }
+    }
+    if (path === '/security/ssh' && method === 'GET') return json(route, 200, sshView())
+    if (path === '/security/ssh' && method === 'PUT') {
+      if (body.password !== 'correct-horse-1') return json(route, 400, { error: 'bad_request', message: '비밀번호가 올바르지 않습니다' })
+      if (!body.password_login && !sshView().key_total) return json(route, 400, { error: 'bad_request', message: 'SSH 키가 등록된 관리 계정이 없어 비밀번호 로그인을 끌 수 없습니다' })
+      Object.assign(db.ssh, { port: body.port, password_login: body.password_login, root_login: body.root_login, sites_password: body.sites_password })
+      return json(route, 200, sshView())
+    }
+    if (path === '/security/ssh/keys' && method === 'POST') {
+      if (body.password !== 'correct-horse-1') return json(route, 400, { error: 'bad_request', message: '비밀번호가 올바르지 않습니다' })
+      if (body.key.includes('PRIVATE KEY')) return json(route, 400, { error: 'bad_request', message: '개인 키입니다. 공개 키(.pub 파일 내용)를 넣으세요' })
+      db.ssh.keys[body.user].push({ type: body.key.split(' ')[0], fingerprint: 'SHA256:/LUYEQROjzr6MC5PA970t3+yNpUnNDLaQeMYMoN8yp0', comment: body.key.split(' ')[2] ?? '' })
+      return json(route, 200, sshView())
+    }
+    if (path === '/security/ssh/keys/remove' && method === 'POST') {
+      db.ssh.keys[body.user] = db.ssh.keys[body.user].filter((k) => k.fingerprint !== body.fingerprint)
+      return json(route, 200, sshView())
+    }
+    // ── 앞단 프록시 HTTPS ──
+    const edgeView = () => {
+      const sites = [
+        { id: 901, name: 'Shop', domain: 'shop.example.com' },
+        { id: 902, name: 'Blog', domain: 'blog.example.com' },
+      ].map((x) => ({ ...x, result: db.edgeHttps.results[x.id] ?? null }))
+      return { edge_mode: 'proxy', enabled: db.edgeHttps.enabled, via: db.edgeHttps.via, connect: db.edgeHttps.via === 'dns' ? 'none' : '10.0.0.10', checked_at: db.edgeHttps.checked_at, sites }
+    }
+    const edgeCheck = () => {
+      db.edgeHttps.checked_at = Math.floor(Date.now() / 1000)
+      db.edgeHttps.results = {
+        901: { ok: true, days: 61, issuer: "Let's Encrypt", error: '', checked_at: db.edgeHttps.checked_at },
+        902: { ok: false, days: null, issuer: '', error: '인증서 확인 실패: hostname mismatch', checked_at: db.edgeHttps.checked_at },
+      }
+    }
+    if (path === '/system/edge-https' && method === 'GET') return json(route, 200, edgeView())
+    if (path === '/system/edge-https' && method === 'PUT') {
+      Object.assign(db.edgeHttps, { enabled: body.enabled, via: body.via })
+      if (body.enabled) edgeCheck()
+      return json(route, 200, edgeView())
+    }
+    if (path === '/system/edge-https/check' && method === 'POST') {
+      edgeCheck()
+      return json(route, 200, edgeView())
     }
     if (path === '/system/update') {
       const u = db.update

@@ -59,6 +59,10 @@ struct Server {
     reboot_scheduled: bool,
     update_running: bool,
     update_state: Vec<String>,
+    av_progress: Option<(u64, u64)>,
+    ssh_port: u32,
+    ssh_password: bool,
+    ssh_keys: Vec<(String, String, String)>,
 }
 
 fn now() -> i64 {
@@ -75,7 +79,9 @@ impl Server {
         let b = |v: bool| if v { "1" } else { "0" };
         Ok(match arg(0) {
             "security-scan" => format!(
-                "ufw=active\nssh_root=no\nssh_password=yes\nssh_port=22\nfail2ban={}\nunattended={}\n",
+                "ufw=active\nssh_root=no\nssh_password={}\nssh_port={}\nfail2ban={}\nunattended={}\n",
+                if self.ssh_port == 0 || self.ssh_password { "yes" } else { "no" },
+                if self.ssh_port == 0 { 22 } else { self.ssh_port },
                 if self.f2b_active { "active" } else { "inactive" },
                 if self.au_enabled { "on" } else { "off" },
             ),
@@ -148,7 +154,14 @@ impl Server {
             "autoupdate-log" => "2026-11-13 06:10:01,000 INFO All upgrades installed\n".into(),
             // ── 바이러스 검사 ──
             "av-status" => {
-                let mut o = format!("installed={}\nmem_mb=3900\nswap_mb=0\nrunning=0\n", b(self.av_installed));
+                let mut o = format!(
+                    "installed={}\nmem_mb=3900\nswap_mb=0\nrunning={}\n",
+                    b(self.av_installed),
+                    b(self.av_progress.is_some())
+                );
+                if let Some((done, total)) = self.av_progress {
+                    o += &format!("progress.done={done}\nprogress.total={total}\n");
+                }
                 if self.av_installed {
                     o += &format!("version=1.4.3\nfreshclam=1\ndb_ready=1\ndb_time={}\n", now() - 3600);
                 }
@@ -249,6 +262,57 @@ impl Server {
                 ];
                 "OK started\n".into()
             }
+            // ── SSH ──
+            "ssh-port" => format!("{}\n", if self.ssh_port == 0 { 22 } else { self.ssh_port }),
+            "ssh-status" => {
+                let port = if self.ssh_port == 0 { 22 } else { self.ssh_port };
+                let mut o = format!(
+                    "port={port}\npassword={}\nroot_login=without-password\npubkey=yes\nmanaged=1\nsites_password=1\nsocket=1\nufw=1\n",
+                    if self.ssh_password || self.ssh_port == 0 { "yes" } else { "no" }
+                );
+                for u in ["root", "admin1"] {
+                    let n = self.ssh_keys.iter().filter(|k| k.0 == u).count();
+                    o += &format!("admin={u}\t{n}\n");
+                }
+                o
+            }
+            "ssh-keys" => self
+                .ssh_keys
+                .iter()
+                .filter(|k| k.0 == arg(1))
+                .enumerate()
+                .map(|(i, k)| format!("key={}\tssh-ed25519\t{}\t{}\n", i + 1, k.1, k.2))
+                .collect(),
+            "ssh-key-add" => {
+                let fp = "SHA256:/LUYEQROjzr6MC5PA970t3+yNpUnNDLaQeMYMoN8yp0".to_string();
+                if self.ssh_keys.iter().any(|k| k.0 == arg(1) && k.1 == fp) {
+                    return Err(format!("이미 등록된 키입니다 ({fp})"));
+                }
+                let comment = arg(2).split_whitespace().nth(2).unwrap_or("").to_string();
+                self.ssh_keys.push((arg(1).into(), fp.clone(), comment));
+                format!("OK {fp}\n")
+            }
+            "ssh-key-remove" => {
+                let before = self.ssh_keys.len();
+                self.ssh_keys.retain(|k| !(k.0 == arg(1) && k.1 == arg(2)));
+                if before == self.ssh_keys.len() {
+                    return Err(format!("그 키가 없습니다: {}", arg(2)));
+                }
+                "OK removed\n".into()
+            }
+            "ssh-config" => {
+                if arg(2) == "no" && self.ssh_keys.is_empty() {
+                    return Err("SSH 키가 등록된 관리 계정이 없어 비밀번호 로그인을 끌 수 없습니다 (끄면 서버에 들어갈 수 없음). 먼저 키를 등록하세요".into());
+                }
+                self.ssh_port = arg(1).parse().unwrap_or(22);
+                self.ssh_password = arg(2) == "yes";
+                "OK\n".into()
+            }
+            // ── 앞단 프록시 HTTPS ──
+            "tls-check" => match arg(1) {
+                "shop.example.com" => format!("ok=1\nnot_after={}\nissuer=Let's Encrypt\nvia={}\n", now() + 10 * 86_400 + 3600, arg(2)),
+                _ => format!("ok=0\nerror=인증서 확인 실패: hostname mismatch\nvia={}\n", arg(2)),
+            },
             "server-reboot-cancel" => {
                 if !self.reboot_scheduled {
                     return Err("예약된 재시작이 없습니다".into());
@@ -714,7 +778,39 @@ async fn server_protection_scenario() {
         "공백 있는 경로도 그대로"
     );
     assert_eq!(a["history"], json!([]));
-    assert_eq!(calls_of("av-scan")[0][1..], ["all", "panel"]);
+    assert_eq!(
+        calls_of("av-scan")[0][1..],
+        ["all", "panel", "1"],
+        "빠른 검사가 기본"
+    );
+    // 검사 중: 진행 상황 (서명 불러오는 중 → n / 전체)
+    server.lock().unwrap().av_progress = Some((0, 5000));
+    let a = ok(
+        ctx.get("/api/security/antivirus", t).await,
+        "av progress load",
+    );
+    assert_eq!(a["running"], true);
+    assert_eq!(a["progress"], json!({"done": 0, "total": 5000}));
+    server.lock().unwrap().av_progress = Some((1200, 5000));
+    let a = ok(ctx.get("/api/security/antivirus", t).await, "av progress");
+    assert_eq!(a["progress"]["done"], 1200);
+    server.lock().unwrap().av_progress = None;
+    let a = ok(ctx.get("/api/security/antivirus", t).await, "av done");
+    assert_eq!(a["progress"], Value::Null);
+    // 전체 검사 (빠른 검사 끔)
+    ok(
+        ctx.post(
+            "/api/security/antivirus/scan",
+            t,
+            json!({"target":"all","quick":false}),
+        )
+        .await,
+        "full scan",
+    );
+    assert_eq!(
+        calls_of("av-scan").last().unwrap()[1..],
+        ["all", "panel", "0"]
+    );
 
     // 감염 → 보안 점검 실패, 알림은 검사마다 한 번만
     assert_eq!(
@@ -1169,6 +1265,281 @@ async fn server_protection_scenario() {
         .filter(|i| i["kind"] == "malware")
         .count();
     assert_eq!(malware, 1, "감염 알림은 한 번만");
+
+    // ── 11. 서버 SSH: 포트 · 키 로그인 (잠김 방지) ──
+    let ssh = ok(ctx.get("/api/security/ssh", t).await, "ssh status");
+    assert_eq!(ssh["port"], 22);
+    assert_eq!(ssh["password_login"], true);
+    assert_eq!(
+        ssh["root_login"], "prohibit-password",
+        "sshd -T 의 without-password 를 새 이름으로"
+    );
+    assert_eq!(ssh["key_total"], 0);
+    let cfg = |pw: &str, port: u32, login: bool| json!({"password": pw, "port": port, "password_login": login, "root_login": "prohibit-password", "sites_password": true});
+    bad(
+        ctx.put("/api/security/ssh", t, cfg("wrong-password", 2222, true))
+            .await,
+        "비밀번호",
+    );
+    assert!(
+        calls_of("ssh-config").is_empty(),
+        "비밀번호가 틀리면 서버까지 가면 안 됨"
+    );
+    bad(
+        ctx.put("/api/security/ssh", t, cfg("correct-horse-1", 70000, true))
+            .await,
+        "1~65535",
+    );
+    bad(ctx.put("/api/security/ssh", t, json!({"password":"correct-horse-1","port":22,"password_login":false,"root_login":"yes"})).await, "root");
+    // 키 없이 비밀번호 로그인 끄기 → 서버가 거부 (잠김 방지)
+    bad(
+        ctx.put("/api/security/ssh", t, cfg("correct-horse-1", 22, false))
+            .await,
+        "SSH 키가 등록된 관리 계정이 없어",
+    );
+    // 키 등록: 개인 키 · 틀린 비밀번호 거부
+    let pubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq0b2ZmZXJzb2Z0d2FyZQ me@laptop";
+    bad(ctx.post("/api/security/ssh/keys", t, json!({"user":"admin1","key":"-----BEGIN OPENSSH PRIVATE KEY-----\nb3Blbn","password":"correct-horse-1"})).await, "한 줄");
+    bad(ctx.post("/api/security/ssh/keys", t, json!({"user":"admin1","key":"-----BEGIN OPENSSH PRIVATE KEY-----","password":"correct-horse-1"})).await, "개인 키");
+    bad(
+        ctx.post(
+            "/api/security/ssh/keys",
+            t,
+            json!({"user":"admin1","key":pubkey,"password":"nope-nope-1"}),
+        )
+        .await,
+        "비밀번호",
+    );
+    bad(
+        ctx.post(
+            "/api/security/ssh/keys",
+            t,
+            json!({"user":"../root","key":pubkey,"password":"correct-horse-1"}),
+        )
+        .await,
+        "계정 이름",
+    );
+    assert!(calls_of("ssh-key-add").is_empty());
+    let ssh = ok(
+        ctx.post(
+            "/api/security/ssh/keys",
+            t,
+            json!({"user":"admin1","key":pubkey,"password":"correct-horse-1"}),
+        )
+        .await,
+        "key add",
+    );
+    assert_eq!(ssh["key_total"], 1);
+    assert_eq!(ssh["admins"][1]["keys"][0]["comment"], "me@laptop");
+    assert_eq!(calls_of("ssh-key-add")[0][1..], ["admin1", pubkey]);
+    bad(
+        ctx.post(
+            "/api/security/ssh/keys",
+            t,
+            json!({"user":"admin1","key":pubkey,"password":"correct-horse-1"}),
+        )
+        .await,
+        "이미 등록된 키",
+    );
+    // 이제 포트 2222 + 키로만
+    let ssh = ok(
+        ctx.put("/api/security/ssh", t, cfg("correct-horse-1", 2222, false))
+            .await,
+        "ssh config",
+    );
+    assert_eq!(ssh["port"], 2222);
+    assert_eq!(ssh["password_login"], false);
+    assert_eq!(
+        calls_of("ssh-config").last().unwrap()[1..],
+        ["2222", "no", "prohibit-password", "1"]
+    );
+    let check = ok(ctx.get("/api/security/check", t).await, "check ssh");
+    assert_eq!(check_level(&check, "ssh_password"), "ok");
+    // 키 지우기: 지문 형식 검사
+    bad(
+        ctx.post(
+            "/api/security/ssh/keys/remove",
+            t,
+            json!({"user":"admin1","fingerprint":"MD5:aa"}),
+        )
+        .await,
+        "지문",
+    );
+    let fp = ssh["admins"][1]["keys"][0]["fingerprint"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let ssh = ok(
+        ctx.post(
+            "/api/security/ssh/keys/remove",
+            t,
+            json!({"user":"admin1","fingerprint": fp}),
+        )
+        .await,
+        "key remove",
+    );
+    assert_eq!(ssh["key_total"], 0);
+
+    // ── 12. 앞단 프록시 HTTPS: 켜기 → 프록시로 바로 확인 → 점검 · 만료 · 알림 ──
+    for (dom, user) in [("shop.example.com", "shop"), ("bad.example.com", "bad")] {
+        let r = ctx
+            .post("/api/sites", t, json!({"type":"html","domains": dom}))
+            .await;
+        assert_eq!(r.status, StatusCode::CREATED, "site {dom}: {}", r.body);
+        assert_eq!(r.body["site_user"], user);
+    }
+    let shop_id = ok(ctx.get("/api/apps", t).await, "apps")
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["name"].as_str().unwrap_or("").starts_with("shop"))
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    let e = ok(ctx.get("/api/system/edge-https", t).await, "edge get");
+    assert_eq!(e["enabled"], false);
+    assert_eq!(
+        e["connect"], "10.0.0.10",
+        "자동: 접속자 IP 설정의 앞단 프록시로 바로"
+    );
+    bad(
+        ctx.post("/api/system/edge-https/check", t, json!({})).await,
+        "먼저",
+    );
+    bad(
+        ctx.put(
+            "/api/system/edge-https",
+            t,
+            json!({"enabled":true,"via":"10.0.0.10; x"}),
+        )
+        .await,
+        "확인할 곳",
+    );
+    let e = ok(
+        ctx.put(
+            "/api/system/edge-https",
+            t,
+            json!({"enabled":true,"via":"auto"}),
+        )
+        .await,
+        "edge on",
+    );
+    let sites = e["sites"].as_array().unwrap();
+    let shop = sites
+        .iter()
+        .find(|s| s["domain"] == "shop.example.com")
+        .unwrap();
+    assert_eq!(shop["result"]["ok"], true);
+    assert_eq!(shop["result"]["days"], 10);
+    assert_eq!(shop["result"]["issuer"], "Let's Encrypt");
+    let badsite = sites
+        .iter()
+        .find(|s| s["domain"] == "bad.example.com")
+        .unwrap();
+    assert_eq!(badsite["result"]["ok"], false);
+    assert!(badsite["result"]["error"]
+        .as_str()
+        .unwrap()
+        .contains("hostname mismatch"));
+    assert!(
+        calls_of("tls-check").iter().all(|c| c[2] == "10.0.0.10"),
+        "프록시 IP 로 바로 접속"
+    );
+    // 보안 점검: 확인 실패 사이트 → 주의, 앞단 인증서 10일 → 만료 임박
+    let check = ok(ctx.get("/api/security/check", t).await, "check edge");
+    let https = check["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["id"] == "https")
+        .unwrap()
+        .clone();
+    assert_eq!(https["level"], "warn");
+    assert_eq!(https["data"]["front"]["managed"], true);
+    assert_eq!(
+        https["data"]["front"]["failed"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(
+        check_level(&check, "certificates"),
+        "warn",
+        "앞단 프록시 인증서도 만료 점검"
+    );
+    // SSL 탭에도 앞단 결과
+    let ssl = ok(
+        ctx.get(&format!("/api/apps/{shop_id}/ssl"), t).await,
+        "ssl tab",
+    );
+    assert_eq!(ssl["edge_https"]["ok"], true);
+    assert_eq!(ssl["edge_https"]["days"], 10);
+    // 확인 실패 알림은 하루 한 번
+    assert!(
+        rpanel::routes::edge_https::watch_once(&state).await,
+        "실패 알림"
+    );
+    assert!(
+        !rpanel::routes::edge_https::watch_once(&state).await,
+        "같은 날 다시 알리지 않음"
+    );
+    // 도메인 주소로 확인하도록 바꾸면 DNS 로
+    let e = ok(
+        ctx.put(
+            "/api/system/edge-https",
+            t,
+            json!({"enabled":true,"via":"dns"}),
+        )
+        .await,
+        "via dns",
+    );
+    assert_eq!(e["connect"], "none");
+    assert_eq!(calls_of("tls-check").last().unwrap()[2], "none");
+    // 보기 전용 계정은 바꾸지 못함
+    for (m, uri, body) in [
+        (
+            Method::PUT,
+            "/api/security/ssh",
+            Some(cfg("viewer-pass-123", 22, true)),
+        ),
+        (
+            Method::POST,
+            "/api/security/ssh/keys",
+            Some(json!({"user":"root","key":pubkey,"password":"viewer-pass-123"})),
+        ),
+        (
+            Method::PUT,
+            "/api/system/edge-https",
+            Some(json!({"enabled":false})),
+        ),
+        (
+            Method::POST,
+            "/api/system/edge-https/check",
+            Some(json!({})),
+        ),
+    ] {
+        let r = ctx.req(m.clone(), uri, Some(&viewer), body).await;
+        assert_eq!(
+            r.status,
+            StatusCode::FORBIDDEN,
+            "viewer {m} {uri}: {}",
+            r.body
+        );
+    }
+    let audit = ok(ctx.get("/api/audit?limit=300", t).await, "audit 2");
+    let actions: Vec<&str> = audit
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["action"].as_str().unwrap())
+        .collect();
+    for want in [
+        "security.ssh_denied",
+        "security.ssh",
+        "security.ssh.key_add",
+        "security.ssh.key_remove",
+        "system.edge_https",
+    ] {
+        assert!(actions.contains(&want), "audit missing {want}: {actions:?}");
+    }
 
     eprintln!(
         "✔ 서버 보호 시나리오: helper 호출 {}회 검증",

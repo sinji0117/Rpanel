@@ -34,6 +34,7 @@ async fn main() -> anyhow::Result<()> {
     rpanel::notify::spawn_cert_watch(state.clone());
     rpanel::routes::protect::spawn_av_watch(state.clone());
     rpanel::routes::protect::spawn_update_watch(state.clone());
+    rpanel::routes::edge_https::spawn_watch(state.clone());
 
     let app = routes::router(state);
     let listener = tokio::net::TcpListener::bind(bind).await?;

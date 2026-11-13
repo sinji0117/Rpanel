@@ -1314,3 +1314,91 @@ fn helper_reboot_args() {
         assert!(!out.status.success(), "{bad} accepted");
     }
 }
+
+#[test]
+fn helper_ssh_and_tls_args() {
+    let tmp = std::env::temp_dir().join(format!("rpanel-ssh-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let conf = tmp.join("05-rpanel.conf");
+    let run = |args: &[&str]| {
+        Command::new("bash")
+            .arg(helper())
+            .args(args)
+            .env("RPANEL_TEST_SSHD_CONF", &conf)
+            .output()
+            .unwrap()
+    };
+    // sshd 설정: 포트 · 값 검사
+    for bad in [
+        ["0", "yes", "no", "0"],
+        ["65536", "yes", "no", "0"],
+        ["22;id", "yes", "no", "0"],
+        ["2222", "maybe", "no", "0"],
+        ["2222", "no", "yes", "1"],
+        ["2222", "yes", "without-password", "0"],
+        ["2222", "yes", "no", "2"],
+        ["2222\nPermitRootLogin yes", "yes", "no", "0"],
+    ] {
+        let mut a = vec!["ssh-config"];
+        a.extend(bad);
+        assert!(!run(&a).status.success(), "{bad:?} accepted");
+    }
+    assert!(run(&["ssh-config", "2222", "no", "prohibit-password", "1"])
+        .status
+        .success());
+    let s = std::fs::read_to_string(&conf).unwrap();
+    assert!(s.starts_with("# managed by rpanel"), "{s}");
+    assert!(
+        s.contains("\nPort 2222\n") && s.contains("\nPasswordAuthentication no\n"),
+        "{s}"
+    );
+    assert!(
+        s.contains("Match Group rpanel-sites\n    PasswordAuthentication yes"),
+        "{s}"
+    );
+    assert!(run(&["ssh-config", "22", "yes", "no", "0"])
+        .status
+        .success());
+    let s = std::fs::read_to_string(&conf).unwrap();
+    assert!(
+        !s.contains("Match"),
+        "비밀번호 로그인이 켜져 있으면 예외 블록 없음: {s}"
+    );
+
+    // 키: 계정 이름 · 키 형식 · 지문 형식
+    let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq0b2ZmZXJz me@laptop";
+    for bad in [
+        &["ssh-key-add", "../root", key][..],
+        &["ssh-key-add", "root;id", key],
+        &[
+            "ssh-key-add",
+            "root",
+            "command=\"id\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA x",
+        ],
+        &["ssh-key-add", "root", "ssh-ed25519 short"],
+        &["ssh-key-add", "root", "-----BEGIN OPENSSH PRIVATE KEY-----"],
+        &[
+            "ssh-key-add",
+            "root",
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA\nssh-rsa AAAAB3NzaC1yc2EAAAA",
+        ],
+        &["ssh-key-remove", "root", "MD5:aa:bb"],
+        &["ssh-key-remove", "root", "SHA256:short"],
+        &["ssh-keys", "Bad User"],
+    ] {
+        assert!(!run(bad).status.success(), "{bad:?} accepted");
+    }
+
+    // 앞단 HTTPS 확인 · 바이러스 검사 옵션
+    for bad in [
+        &["tls-check", "x;id"][..],
+        &["tls-check", "-connect evil"],
+        &["tls-check", "shop.example.com", "1.2.3.4;id"],
+        &["tls-check", "shop.example.com", "10.0.0.0/8"],
+        &["av-scan", "all", "panel", "2"],
+        &["av-scan", "all", "panel", "1;id"],
+    ] {
+        assert!(!run(bad).status.success(), "{bad:?} accepted");
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+}

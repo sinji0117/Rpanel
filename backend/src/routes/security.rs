@@ -471,8 +471,21 @@ async fn cert_days(state: &AppState, apps: &[App]) -> Vec<(String, i64)> {
         .collect()
 }
 
-/// 인증서가 있는 모든 사이트의 남은 날 (알림용)
+/// 인증서가 있는 모든 사이트의 남은 날 (알림용) — 앞단 프록시 인증서 포함
 pub(crate) async fn cert_expiry(state: &AppState) -> Vec<(String, i64)> {
+    let mut v = local_cert_expiry(state).await;
+    if let Some(res) = crate::routes::edge_https::results(state).await {
+        let t = twofa::now_unix() as i64;
+        v.extend(
+            res.into_iter()
+                .filter(|r| r.2.ok)
+                .filter_map(|(_, name, r)| r.days_left(t).map(|d| (name, d))),
+        );
+    }
+    v
+}
+
+async fn local_cert_expiry(state: &AppState) -> Vec<(String, i64)> {
     let apps = sqlx::query_as::<_, App>(sqlx::AssertSqlSafe(format!(
         "SELECT {} FROM apps WHERE domains <> '' AND ssl_mode <> 'none' ORDER BY name",
         crate::models::APP_COLUMNS
@@ -636,18 +649,59 @@ pub async fn check(
         .map(|a| a.name.as_str())
         .collect();
     let edge = !matches!(state.cfg.edge_mode, EdgeMode::Direct);
+    // 앞단 프록시가 HTTPS 를 맡는다고 설정했으면, 그 확인 결과로 판단
+    let edge_results = crate::routes::edge_https::results(&state).await;
+    let (level, extra) = match &edge_results {
+        Some(res) if !no_ssl.is_empty() => {
+            let failed: Vec<&str> = res
+                .iter()
+                .filter(|r| !r.2.ok)
+                .map(|r| r.1.as_str())
+                .collect();
+            let checked = res.len();
+            let unchecked: Vec<&str> = no_ssl
+                .iter()
+                .copied()
+                .filter(|n| !res.iter().any(|r| r.1 == *n))
+                .collect();
+            let level = if !failed.is_empty() {
+                "warn"
+            } else if !unchecked.is_empty() || checked == 0 {
+                "info"
+            } else {
+                "ok"
+            };
+            (
+                level,
+                json!({ "managed": true, "failed": failed, "unchecked": unchecked, "checked": checked }),
+            )
+        }
+        _ => (
+            if no_ssl.is_empty() {
+                "ok"
+            } else if edge {
+                "info"
+            } else {
+                "warn"
+            },
+            json!({ "managed": false }),
+        ),
+    };
     items.push(item(
         "https",
-        if no_ssl.is_empty() {
-            "ok"
-        } else if edge {
-            "info"
-        } else {
-            "warn"
-        },
-        json!({ "sites": no_ssl, "total": apps.len(), "edge": edge }),
+        level,
+        json!({ "sites": no_ssl, "total": apps.len(), "edge": edge, "front": extra }),
     ));
-    let days = cert_days(&state, &apps).await;
+    let mut days = cert_days(&state, &apps).await;
+    // 앞단 프록시의 인증서도 만료 점검에
+    if let Some(res) = &edge_results {
+        let t = twofa::now_unix() as i64;
+        days.extend(
+            res.iter()
+                .filter(|r| r.2.ok)
+                .filter_map(|r| r.2.days_left(t).map(|d| (r.1.clone(), d))),
+        );
+    }
     let expired: Vec<&String> = days.iter().filter(|d| d.1 < 0).map(|d| &d.0).collect();
     let soon: Vec<Value> = days
         .iter()

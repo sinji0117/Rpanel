@@ -9,13 +9,14 @@ import { del, get, post, put } from '../lib/api'
 import { ago, dateTime } from '../lib/format'
 import { qrPath } from '../lib/qr'
 import { useFetch } from '../lib/useFetch'
-import { AntivirusTab, Fail2banTab, RealIpSection, UpdatesTab } from './SecurityProtect'
+import { AntivirusTab, Fail2banTab, RealIpSection, SshTab, UpdatesTab } from './SecurityProtect'
 import { PanelAccess } from './Settings'
 
 const TABS = [
   { id: 'check', label: '보안 점검' },
   { id: 'firewall', label: '방화벽' },
   { id: 'logins', label: '로그인 보안' },
+  { id: 'ssh', label: 'SSH' },
   { id: 'fail2ban', label: 'fail2ban' },
   { id: 'updates', label: '자동 업데이트' },
   { id: 'antivirus', label: '바이러스 검사' },
@@ -45,12 +46,14 @@ function describe(it) {
     case 'ssh_root':
       return {
         title: t('SSH root 로그인'),
-        desc: it.level === 'warn' ? t('root 계정에 비밀번호로 로그인할 수 있습니다. sshd_config 에 PermitRootLogin prohibit-password 를 권장합니다.') : ok ? t('root 비밀번호 로그인이 막혀 있습니다.') : t('확인하지 못했습니다.'),
+        desc: it.level === 'warn' ? t('root 계정에 비밀번호로 로그인할 수 있습니다. 설정하기에서 키로만 로그인하게 바꾸세요.') : ok ? t('root 비밀번호 로그인이 막혀 있습니다.') : t('확인하지 못했습니다.'),
+        tab: 'ssh',
       }
     case 'ssh_password':
       return {
         title: t('SSH 비밀번호 로그인'),
-        desc: d.value === 'no' ? t('SSH 키로만 로그인할 수 있습니다.') : d.value === 'yes' ? t('비밀번호로 로그인할 수 있습니다. SSH 키로 바꾸고 PasswordAuthentication no 를 권장합니다.') : t('확인하지 못했습니다.'),
+        desc: d.value === 'no' ? t('SSH 키로만 로그인할 수 있습니다.') : d.value === 'yes' ? t('비밀번호로 로그인할 수 있습니다. 설정하기에서 SSH 키를 등록하고 키로만 로그인하게 바꾸세요.') : t('확인하지 못했습니다.'),
+        tab: 'ssh',
       }
     case 'fail2ban':
       return {
@@ -61,7 +64,8 @@ function describe(it) {
     case 'ssh_port':
       return {
         title: t('SSH 포트'),
-        desc: d.port === '22' ? t('기본 포트(22)라 자동 공격이 많습니다. SSH 키 로그인과 fail2ban 이면 충분합니다.') : t('포트 {port}', { port: d.port }),
+        desc: d.port === '22' ? t('기본 포트(22)라 자동 공격이 많습니다. SSH 키 로그인과 fail2ban 이면 충분하고, 설정하기에서 포트도 바꿀 수 있습니다.') : t('포트 {port}', { port: d.port }),
+        tab: 'ssh',
       }
     case 'auto_updates':
       return {
@@ -101,8 +105,18 @@ function describe(it) {
     case 'https':
       return {
         title: t('사이트 HTTPS'),
-        desc: ok ? t('도메인이 있는 사이트 {n}개 모두 HTTPS 입니다.', { n: d.total }) : t('HTTPS 가 없는 사이트: {sites}', { sites: (d.sites ?? []).join(', ') }),
-        link: '/sites',
+        desc: d.front?.managed
+          ? d.front.failed?.length
+            ? t('앞단 프록시 HTTPS 확인 실패: {sites}', { sites: d.front.failed.join(', ') })
+            : d.front.unchecked?.length
+              ? t('앞단 프록시가 처리 · 아직 확인 안 한 사이트: {sites}', { sites: d.front.unchecked.join(', ') })
+              : t('앞단 프록시가 HTTPS 처리 · {n}개 사이트 인증서 정상', { n: d.front.checked })
+          : ok
+            ? t('도메인이 있는 사이트 {n}개 모두 HTTPS 입니다.', { n: d.total })
+            : d.edge
+              ? t('앞단 프록시가 HTTPS 를 맡는다면 설정하기에서 켜고 인증서를 확인하세요. 이 서버에 HTTPS 가 없는 사이트: {sites}', { sites: (d.sites ?? []).join(', ') })
+              : t('HTTPS 가 없는 사이트: {sites}', { sites: (d.sites ?? []).join(', ') }),
+        link: d.edge ? '/settings#edge-https' : '/sites',
       }
     case 'certificates':
       return {
@@ -861,6 +875,7 @@ export default function SecurityPage() {
       {tab === 'check' && <CheckTab go={go} />}
       {tab === 'firewall' && <FirewallTab />}
       {tab === 'logins' && <LoginsTab />}
+      {tab === 'ssh' && <SshTab />}
       {tab === 'fail2ban' && <Fail2banTab />}
       {tab === 'updates' && <UpdatesTab />}
       {tab === 'antivirus' && <AntivirusTab />}

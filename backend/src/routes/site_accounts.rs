@@ -160,7 +160,7 @@ pub async fn list(
     Ok(Json(json!({
         "accounts": accounts,
         "site_root": app.site_root,
-        "port": 22,
+        "port": crate::routes::protect::ssh_port(&state).await,
     })))
 }
 

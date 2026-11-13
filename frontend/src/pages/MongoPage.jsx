@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
-import { genPassword } from '../components/CreateSiteModal'
+import { PasswordChangeModal, PasswordChoice, passwordBody, passwordReady } from '../components/DbPassword'
 import { confirmDialog } from '../components/Dialog'
 import { CopyButton, Empty, ErrorBox, Field, Loading, Modal, PageHeader } from '../components/ui'
 import { useToast } from '../context/ToastContext'
@@ -31,16 +31,6 @@ function useAct(reload) {
   return [act, busy]
 }
 
-function PasswordInput({ id, value, onChange }) {
-  return (
-    <div className="flex gap-2">
-      <input id={id} className="input font-mono" autoComplete="new-password" value={value} onChange={(e) => onChange(e.target.value)} placeholder={t('비우면 자동 생성')} />
-      <button type="button" className="btn-ghost shrink-0 px-2.5 text-xs whitespace-nowrap" onClick={() => onChange(genPassword(20))}>
-        {t('생성')}
-      </button>
-    </div>
-  )
-}
 
 /** 만든 직후·비밀번호 변경 직후 접속 주소 */
 function CredentialModal({ info, onClose }) {
@@ -70,7 +60,7 @@ function CredentialModal({ info, onClose }) {
 }
 
 function CreateModal({ apps, onClose, onCreated }) {
-  const [v, setV] = useState({ name: '', username: '', password: '', app_id: '', env_key: 'MONGODB_URL' })
+  const [v, setV] = useState({ name: '', username: '', password: null, app_id: '', env_key: 'MONGODB_URL' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const set = (k) => (e) => setV((s) => ({ ...s, [k]: e.target.value }))
@@ -87,7 +77,7 @@ function CreateModal({ apps, onClose, onCreated }) {
               await post('/mongo', {
                 name: v.name,
                 username: v.username || undefined,
-                password: v.password || undefined,
+                password: passwordBody(v.password),
                 app_id: v.app_id ? Number(v.app_id) : null,
                 env_key: v.env_key,
               }),
@@ -105,9 +95,7 @@ function CreateModal({ apps, onClose, onCreated }) {
         <Field label={t('기본 계정 이름 (선택)')} htmlFor="mdb-user" hint={t('비우면 DB 이름과 같게 만듭니다. 이 DB 에만 읽기·쓰기 권한이 있습니다')}>
           <input id="mdb-user" className="input font-mono" value={v.username} onChange={set('username')} />
         </Field>
-        <Field label={t('비밀번호')} htmlFor="mdb-pw">
-          <PasswordInput id="mdb-pw" value={v.password} onChange={(password) => setV((s) => ({ ...s, password }))} />
-        </Field>
+        <PasswordChoice value={v.password} onChange={(password) => setV((s) => ({ ...s, password }))} />
         <Field label={t('앱에 연결 (선택)')} htmlFor="mdb-app" hint={t('연결하면 배포(적용) 때 접속 주소가 환경변수로 들어갑니다')}>
           <select id="mdb-app" className="input" value={v.app_id} onChange={set('app_id')}>
             <option value="">{t('연결하지 않음')}</option>
@@ -181,7 +169,7 @@ function LinkModal({ db, apps, onClose, onSaved }) {
 }
 
 function AddUser({ db, onCreated, onCancel }) {
-  const [v, setV] = useState({ username: '', role: 'readWrite', password: '' })
+  const [v, setV] = useState({ username: '', role: 'readWrite', password: null })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   return (
@@ -193,7 +181,7 @@ function AddUser({ db, onCreated, onCancel }) {
         setBusy(true)
         setError(null)
         try {
-          onCreated(await post(`/mongo/${db.id}/users`, { ...v, password: v.password || undefined }))
+          onCreated(await post(`/mongo/${db.id}/users`, { ...v, password: passwordBody(v.password) }))
         } catch (err) {
           setError(err)
         } finally {
@@ -217,14 +205,14 @@ function AddUser({ db, onCreated, onCancel }) {
           <option value="read">{t('읽기 전용')}</option>
         </select>
       </Field>
-      <Field label={t('비밀번호')} htmlFor={`mu-pw-${db.id}`}>
-        <PasswordInput id={`mu-pw-${db.id}`} value={v.password} onChange={(password) => setV({ ...v, password })} />
-      </Field>
+      <div className="sm:col-span-3">
+        <PasswordChoice value={v.password} onChange={(password) => setV({ ...v, password })} />
+      </div>
       <div className="flex justify-end gap-2 sm:col-span-3">
         <button type="button" className="btn-ghost" onClick={onCancel}>
           {t('취소')}
         </button>
-        <button className="btn-primary" disabled={busy}>
+        <button className="btn-primary" disabled={busy || !passwordReady(v.password)}>
           {busy ? t('만드는 중…') : t('계정 만들기')}
         </button>
       </div>
@@ -241,8 +229,22 @@ function MongoCard({ db, apps, reload, showCred }) {
   const [act, busy] = useAct(reload)
   const [adding, setAdding] = useState(false)
   const [linking, setLinking] = useState(false)
+  const [pwFor, setPwFor] = useState(null)
+  const toast = useToast()
   return (
     <li className="py-4" data-testid={`mongo-${db.name}`}>
+      <PasswordChangeModal
+        target={pwFor}
+        onClose={() => setPwFor(null)}
+        onSubmit={(password) => post(pwFor.id ? `/mongo/${db.id}/users/${pwFor.id}/password` : `/mongo/${db.id}/password`, { password })}
+        onDone={(r) => {
+          const u = pwFor
+          setPwFor(null)
+          toast.push(t('비밀번호를 바꿨습니다'), 'success')
+          reload()
+          showCred({ title: t('{name} 접속 정보', { name: u.id ? u.username : db.name }), url: r.url, password: r.password })
+        }}
+      />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <p className="font-mono text-sm font-medium">{db.name}</p>
@@ -277,13 +279,9 @@ function MongoCard({ db, apps, reload, showCred }) {
           <button
             className="btn-ghost px-2.5 py-1 text-xs"
             disabled={busy}
-            onClick={async () => {
-              if (!(await confirmDialog(t('{username} 의 비밀번호를 새로 만들까요? 이 계정을 쓰는 프로그램 설정도 바꿔야 합니다.', { username: db.username })))) return
-              const r = await act(() => post(`/mongo/${db.id}/password`, {}), t('비밀번호를 새로 만들었습니다'))
-              if (r) showCred({ title: t('{name} 접속 정보', { name: db.name }), url: r.url, password: r.password })
-            }}
+            onClick={() => setPwFor({ username: db.username })}
           >
-            {t('비밀번호')}
+            {t('비밀번호 변경')}
           </button>
           <button
             className="btn-danger px-2.5 py-1 text-xs"
@@ -324,13 +322,9 @@ function MongoCard({ db, apps, reload, showCred }) {
                 <button
                   className="btn-ghost mr-1.5 px-2.5 py-1 text-xs"
                   disabled={busy}
-                  onClick={async () => {
-                    if (!(await confirmDialog(t('{username} 의 비밀번호를 새로 만들까요?', { username: u.username })))) return
-                    const r = await act(() => post(`/mongo/${db.id}/users/${u.id}/password`, {}), t('비밀번호를 새로 만들었습니다'))
-                    if (r) showCred({ title: t('{name} 접속 정보', { name: u.username }), url: r.url, password: r.password })
-                  }}
+                  onClick={() => setPwFor(u)}
                 >
-                  {t('비밀번호')}
+                  {t('비밀번호 변경')}
                 </button>
                 <button
                   className="btn-ghost px-2.5 py-1 text-xs text-red-300"

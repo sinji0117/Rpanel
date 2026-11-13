@@ -1295,6 +1295,81 @@ async fn full_flow() {
         .unwrap()
         .contains("@127.0.0.1:3306/analytics"));
     let an_id = r.body["id"].as_u64().unwrap();
+    // 비밀번호를 비우면 자동 생성 — 응답에 그대로 돌려줌
+    let auto_pw = r.body["password"].as_str().unwrap().to_string();
+    assert!(auto_pw.len() >= 20, "{auto_pw}");
+    assert!(r.body["url"].as_str().unwrap().contains(&auto_pw));
+    // 직접 넣은 비밀번호로 만들기 · 형식이 틀리면 만들기 전에 거부
+    for bad in ["short", "has space 1234", "quote'1234567", "at@sign12345"] {
+        let r = ctx
+            .post(
+                "/api/databases",
+                &t,
+                json!({"name":"shopdb","password": bad}),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}: {:?}", r.body);
+    }
+    let r = ctx
+        .post(
+            "/api/databases",
+            &t,
+            json!({"name":"shopdb","password":"My_shop-pass.12"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    assert_eq!(r.body["password"], "My_shop-pass.12");
+    assert!(r.body["url"]
+        .as_str()
+        .unwrap()
+        .contains("shopdb:My_shop-pass.12@127.0.0.1:3306/shopdb"));
+    let shop_id = r.body["id"].as_u64().unwrap();
+    // 관리: 기본 계정 비밀번호를 직접 정한 값으로 · 자동으로
+    let r = ctx
+        .post(
+            &format!("/api/databases/{shop_id}/password"),
+            &t,
+            json!({"password":"Changed-pass_99"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["password"], "Changed-pass_99");
+    assert_eq!(
+        ctx.post(
+            &format!("/api/databases/{shop_id}/password"),
+            &t,
+            json!({"password":"bad pw"})
+        )
+        .await
+        .status,
+        StatusCode::BAD_REQUEST
+    );
+    let r = ctx
+        .post(&format!("/api/databases/{shop_id}/password"), &t, json!({}))
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_ne!(r.body["password"], "Changed-pass_99");
+    let r = ctx.get("/api/databases", &t).await;
+    let shop = r.body["databases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["name"] == "shopdb")
+        .unwrap()
+        .clone();
+    assert!(shop.get("password").is_none());
+    assert_eq!(
+        ctx.req(
+            Method::DELETE,
+            &format!("/api/databases/{shop_id}"),
+            Some(&t),
+            None,
+            None
+        )
+        .await
+        .status,
+        StatusCode::NO_CONTENT
+    );
     assert_eq!(
         ctx.post("/api/databases", &t, json!({})).await.status,
         StatusCode::BAD_REQUEST,

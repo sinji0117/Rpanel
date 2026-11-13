@@ -313,6 +313,8 @@ pub struct CreateDb {
     pub env_key: Option<String>,
     /// POST /api/databases 에서만: 연결할 앱 (없으면 독립 DB)
     pub app_id: Option<u64>,
+    /// 기본 계정 비밀번호 (비우면 자동 생성)
+    pub password: Option<String>,
 }
 
 /// DB + 기본 계정 만들기 (app 이 있으면 그 앱에 연결)
@@ -339,6 +341,8 @@ async fn create_db(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "DATABASE_URL".into());
+    // 서버에 아무것도 만들기 전에 비밀번호부터 검사
+    let password = password_or_generate(body.password)?;
     check_db_ident(&name, 64, "DB 이름").map_err(AppError::BadRequest)?;
     check_db_ident(&username, 32, "사용자 이름").map_err(AppError::BadRequest)?;
     validate::env_key(&env_key).map_err(AppError::BadRequest)?;
@@ -363,19 +367,16 @@ async fn create_db(
         )));
     }
 
+    // 비밀번호는 표준입력으로 (명령줄 · 프로세스 목록에 남지 않음)
     let log = LogSink::capture();
-    let out = helper::call(state, &["db-create", &name, &username], &log)
-        .await
-        .map_err(|e| AppError::BadRequest(format!("{e:#}")))?;
-    let mut password = out.stdout.trim().to_string();
-    if password.is_empty() && state.exec.is_dry_run() {
-        password = random_token(24);
-    }
-    if password.len() < 16 || !password.chars().all(|c| c.is_ascii_alphanumeric()) {
-        return Err(AppError::Internal(anyhow::anyhow!(
-            "helper가 올바른 비밀번호를 반환하지 않았습니다"
-        )));
-    }
+    helper::call_stdin(
+        state,
+        &["db-create", &name, &username, "stdin"],
+        &password,
+        &log,
+    )
+    .await
+    .map_err(|e| AppError::BadRequest(format!("{e:#}")))?;
     let res = sqlx::query(
         "INSERT INTO app_databases (app_id, name, username, password, env_key) VALUES (?, ?, ?, ?, ?)",
     )
@@ -401,6 +402,7 @@ async fn create_db(
         "id": res.last_insert_id(), "name": name, "username": username, "env_key": env_key,
         "app_id": app_id,
         "url": database_url_as(state, &name, &username, &password),
+        "password": password,
         "note": if app.is_some() { "다음 배포(적용)부터 환경변수로 주입됩니다" } else { "앱에 연결하지 않은 데이터베이스입니다" },
     }))
 }
@@ -572,22 +574,24 @@ pub async fn rotate_password(
     user: AuthUser,
     ClientIp(ip): ClientIp,
     Path((id, db_id)): Path<(u64, u64)>,
+    body: Option<Json<NewPassword>>,
 ) -> AppResult<Json<serde_json::Value>> {
     user.require_admin()?;
     let db = fetch_db(&state, id, db_id).await?;
-    rotate_primary(&state, &user, &ip, &db).await
+    rotate_primary(&state, &user, &ip, &db, body.and_then(|b| b.0.password)).await
 }
 
-/// POST /api/databases/{id}/password — 기본 계정 비밀번호 새로 만들기
+/// POST /api/databases/{id}/password — 기본 계정 비밀번호 바꾸기 (body: {"password": "..."} 없으면 자동 생성)
 pub async fn rotate_password_global(
     State(state): State<AppState>,
     user: AuthUser,
     ClientIp(ip): ClientIp,
     Path(db_id): Path<u64>,
+    body: Option<Json<NewPassword>>,
 ) -> AppResult<Json<serde_json::Value>> {
     user.require_admin()?;
     let db = fetch_any(&state, db_id).await?;
-    rotate_primary(&state, &user, &ip, &db).await
+    rotate_primary(&state, &user, &ip, &db, body.and_then(|b| b.0.password)).await
 }
 
 async fn rotate_primary(
@@ -595,19 +599,20 @@ async fn rotate_primary(
     user: &AuthUser,
     ip: &str,
     db: &AppDatabase,
+    password: Option<String>,
 ) -> AppResult<Json<serde_json::Value>> {
     let db_id = db.id;
+    let pw = password_or_generate(password)?;
+    // 기본 계정도 db-user-password 가 받음 (비밀번호는 표준입력으로)
     let log = LogSink::capture();
-    let out = helper::call(state, &["db-password", &db.name, &db.username], &log)
-        .await
-        .map_err(|e| AppError::BadRequest(format!("{e:#}")))?;
-    let mut pw = out.stdout.trim().to_string();
-    if pw.is_empty() && state.exec.is_dry_run() {
-        pw = random_token(24);
-    }
-    if pw.len() < 16 || !pw.chars().all(|c| c.is_ascii_alphanumeric()) {
-        return Err(AppError::Internal(anyhow::anyhow!("helper 응답 오류")));
-    }
+    helper::call_stdin(
+        state,
+        &["db-user-password", &db.name, &db.username],
+        &pw,
+        &log,
+    )
+    .await
+    .map_err(|e| AppError::BadRequest(format!("{e:#}")))?;
     sqlx::query("UPDATE app_databases SET password = ? WHERE id = ?")
         .bind(&pw)
         .bind(db_id)
@@ -617,6 +622,7 @@ async fn rotate_primary(
     Ok(Json(json!({
         "ok": true,
         "url": database_url_as(state, &db.name, &db.username, &pw),
+        "password": pw,
         "note": "새 비밀번호는 재배포(적용)해야 앱에 반영됩니다",
     })))
 }

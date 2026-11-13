@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 import { CopyButton, Empty, ErrorBox, Field, Loading, Modal, PageHeader, Section } from '../components/ui'
 import { useToast } from '../context/ToastContext'
-import { genPassword } from '../components/CreateSiteModal'
+import { PasswordChangeModal, PasswordChoice, passwordBody, passwordReady } from '../components/DbPassword'
 import { del, get, post, put } from '../lib/api'
 import { useFetch, useInterval } from '../lib/useFetch'
 import { BackupTable, DbCredentials, Secret } from './AppTabs'
@@ -40,17 +40,6 @@ function CredentialModal({ info, onClose }) {
   )
 }
 
-function PasswordInput({ id, value, onChange }) {
-  return (
-    <div className="flex gap-2">
-      <input id={id} className="input font-mono" autoComplete="new-password" value={value} onChange={(e) => onChange(e.target.value)} placeholder={t('비우면 자동 생성')} />
-      <button type="button" className="btn-ghost shrink-0 px-2.5 text-xs whitespace-nowrap" onClick={() => onChange(genPassword(20))}>
-        {t('생성')}
-      </button>
-    </div>
-  )
-}
-
 function useAct(reload) {
   const toast = useToast()
   const [busy, setBusy] = useState(false)
@@ -73,7 +62,7 @@ function useAct(reload) {
 // ───────────── MariaDB ─────────────
 
 function CreateDbModal({ apps, onClose, onCreated }) {
-  const [v, setV] = useState({ name: '', username: '', app_id: '', env_key: 'DATABASE_URL' })
+  const [v, setV] = useState({ name: '', username: '', app_id: '', env_key: 'DATABASE_URL', password: null })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const set = (k) => (e) => setV((s) => ({ ...s, [k]: e.target.value }))
@@ -86,7 +75,13 @@ function CreateDbModal({ apps, onClose, onCreated }) {
           setBusy(true)
           setError(null)
           try {
-            const r = await post('/databases', { name: v.name, username: v.username || undefined, app_id: v.app_id ? Number(v.app_id) : null, env_key: v.env_key })
+            const r = await post('/databases', {
+              name: v.name,
+              username: v.username || undefined,
+              app_id: v.app_id ? Number(v.app_id) : null,
+              env_key: v.env_key,
+              password: passwordBody(v.password),
+            })
             onCreated(r)
           } catch (err) {
             setError(err)
@@ -98,9 +93,10 @@ function CreateDbModal({ apps, onClose, onCreated }) {
         <Field label={t('DB 이름')} htmlFor="ndb-name" hint={t('소문자·숫자·_ (예: shop)')}>
           <input id="ndb-name" className="input font-mono" required value={v.name} onChange={set('name')} />
         </Field>
-        <Field label={t('기본 계정 이름 (선택)')} htmlFor="ndb-user" hint={t('비우면 DB 이름과 같게 만듭니다. 비밀번호는 자동 생성')}>
+        <Field label={t('기본 계정 이름 (선택)')} htmlFor="ndb-user" hint={t('비우면 DB 이름과 같게 만듭니다')}>
           <input id="ndb-user" className="input font-mono" value={v.username} onChange={set('username')} />
         </Field>
+        <PasswordChoice value={v.password} onChange={(password) => setV((s) => ({ ...s, password }))} />
         <Field label={t('앱에 연결 (선택)')} htmlFor="ndb-app" hint={t('연결하면 배포(적용) 때 접속 주소가 환경변수로 들어갑니다')}>
           <select id="ndb-app" className="input" value={v.app_id} onChange={set('app_id')}>
             <option value="">{t('연결하지 않음')}</option>
@@ -121,7 +117,7 @@ function CreateDbModal({ apps, onClose, onCreated }) {
           <button type="button" className="btn-ghost" onClick={onClose}>
             {t('취소')}
           </button>
-          <button className="btn-primary" disabled={busy}>
+          <button className="btn-primary" disabled={busy || !passwordReady(v.password)}>
             {busy ? t('만드는 중…') : t('만들기')}
           </button>
         </div>
@@ -174,7 +170,7 @@ function LinkDbModal({ db, apps, onClose, onSaved }) {
 }
 
 function AddDbUser({ db, onCreated, onCancel }) {
-  const [v, setV] = useState({ username: '', privileges: 'all', password: '' })
+  const [v, setV] = useState({ username: '', privileges: 'all', password: null })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   return (
@@ -186,7 +182,7 @@ function AddDbUser({ db, onCreated, onCancel }) {
         setBusy(true)
         setError(null)
         try {
-          const r = await post(`/databases/${db.id}/users`, { ...v, password: v.password || undefined })
+          const r = await post(`/databases/${db.id}/users`, { ...v, password: passwordBody(v.password) })
           onCreated(r)
         } catch (err) {
           setError(err)
@@ -211,14 +207,14 @@ function AddDbUser({ db, onCreated, onCancel }) {
           <option value="read">{t('읽기 전용')}</option>
         </select>
       </Field>
-      <Field label={t('비밀번호')} htmlFor={`u-pw-${db.id}`}>
-        <PasswordInput id={`u-pw-${db.id}`} value={v.password} onChange={(password) => setV({ ...v, password })} />
-      </Field>
+      <div className="sm:col-span-3">
+        <PasswordChoice value={v.password} onChange={(password) => setV({ ...v, password })} />
+      </div>
       <div className="flex justify-end gap-2 sm:col-span-3">
         <button type="button" className="btn-ghost" onClick={onCancel}>
           {t('취소')}
         </button>
-        <button className="btn-primary" disabled={busy}>
+        <button className="btn-primary" disabled={busy || !passwordReady(v.password)}>
           {busy ? t('만드는 중…') : t('계정 만들기')}
         </button>
       </div>
@@ -235,9 +231,22 @@ function DatabaseCard({ db, apps, reload, showCred }) {
   const [act, busy] = useAct(reload)
   const [adding, setAdding] = useState(false)
   const [linking, setLinking] = useState(false)
+  const [pwFor, setPwFor] = useState(null)
   const toast = useToast()
   return (
     <li className="py-4" data-testid={`db-${db.name}`}>
+      <PasswordChangeModal
+        target={pwFor}
+        onClose={() => setPwFor(null)}
+        onSubmit={(password) => (pwFor.primary ? post(`/databases/${db.id}/password`, { password }) : post(`/databases/${db.id}/users/${pwFor.id}/password`, { password }))}
+        onDone={(r) => {
+          const u = pwFor
+          setPwFor(null)
+          toast.push(t('비밀번호를 바꿨습니다'), 'success')
+          reload()
+          showCred({ title: t('{username} 새 비밀번호', { username: u.username }), url: r.url, password: r.password })
+        }}
+      />
       <div className="mb-2 flex flex-wrap items-center gap-3 text-sm">
         <span className="font-mono font-medium">{db.name}</span>
         {db.app_id ? (
@@ -311,16 +320,12 @@ function DatabaseCard({ db, apps, reload, showCred }) {
                 <button
                   className="btn-ghost mr-1.5 px-2.5 py-1 text-xs"
                   disabled={busy}
-                  onClick={async () => {
-                    if (!(await confirmDialog(t('{username} 의 비밀번호를 새로 만들까요? 이 계정을 쓰는 프로그램 설정도 바꿔야 합니다.', { username: u.username })))) return
-                    const r = await act(() => (u.primary ? post(`/databases/${db.id}/password`) : post(`/databases/${db.id}/users/${u.id}/password`)), t('비밀번호를 바꿨습니다'))
-                    if (r?.url)
-                      showCred({
-                        title: t('{username} 새 비밀번호', { username: u.username }),
-                        url: r.url,
-                        password: r.password,
-                      })
-                  }}
+                  onClick={() =>
+                    setPwFor({
+                      ...u,
+                      note: db.app_id && u.primary ? t('연결된 앱은 다시 배포(적용)해야 새 비밀번호를 씁니다.') : null,
+                    })
+                  }
                 >
                   {t('비밀번호 변경')}
                 </button>
@@ -384,7 +389,7 @@ function RedisUserModal({ initial, onClose, onSaved }) {
     readonly: false,
     db_index: 0,
     note: '',
-    password: '',
+    password: null,
     ...(initial || {}),
     ...(initial ? { note: initial.note ?? '' } : {}),
   }))
@@ -401,7 +406,7 @@ function RedisUserModal({ initial, onClose, onSaved }) {
           setError(null)
           try {
             const body = { key_pattern: v.key_pattern, readonly: !!v.readonly, db_index: Number(v.db_index), note: v.note }
-            const r = editing ? await put(`/redis-users/${initial.id}`, body) : await post('/redis-users', { ...body, username: v.username, password: v.password || undefined })
+            const r = editing ? await put(`/redis-users/${initial.id}`, body) : await post('/redis-users', { ...body, username: v.username, password: passwordBody(v.password) })
             onSaved(r)
           } catch (err) {
             setError(err)
@@ -430,11 +435,7 @@ function RedisUserModal({ initial, onClose, onSaved }) {
             <input type="checkbox" checked={!!v.readonly} onChange={set('readonly')} /> {t('읽기 전용')}
           </label>
         </div>
-        {!editing && (
-          <Field label={t('비밀번호')} htmlFor="ru-pw">
-            <PasswordInput id="ru-pw" value={v.password} onChange={(password) => setV((s) => ({ ...s, password }))} />
-          </Field>
-        )}
+        {!editing && <PasswordChoice value={v.password} onChange={(password) => setV((s) => ({ ...s, password }))} />}
         <Field label={t('메모 (선택)')} htmlFor="ru-note">
           <input id="ru-note" className="input" maxLength={200} value={v.note} onChange={set('note')} placeholder={t('예: 쇼핑몰 세션용')} />
         </Field>
@@ -443,7 +444,7 @@ function RedisUserModal({ initial, onClose, onSaved }) {
           <button type="button" className="btn-ghost" onClick={onClose}>
             {t('취소')}
           </button>
-          <button className="btn-primary" disabled={busy}>
+          <button className="btn-primary" disabled={busy || (!editing && !passwordReady(v.password))}>
             {busy ? t('저장 중…') : editing ? t('저장') : t('만들기')}
           </button>
         </div>
@@ -455,6 +456,7 @@ function RedisUserModal({ initial, onClose, onSaved }) {
 function RedisUsers({ users, reload, showCred }) {
   const [act, busy] = useAct(reload)
   const [editing, setEditing] = useState(null)
+  const [pwFor, setPwFor] = useState(null)
   const toast = useToast()
   return (
     <Section
@@ -499,16 +501,7 @@ function RedisUsers({ users, reload, showCred }) {
                   <button
                     className="btn-ghost mr-1.5 px-2.5 py-1 text-xs"
                     disabled={busy}
-                    onClick={async () => {
-                      if (!(await confirmDialog(t('{username} 의 비밀번호를 새로 만들까요?', { username: u.username })))) return
-                      const r = await act(() => post(`/redis-users/${u.id}/password`), t('비밀번호를 바꿨습니다'))
-                      if (r?.url)
-                        showCred({
-                          title: t('{username} 새 비밀번호', { username: u.username }),
-                          url: r.url,
-                          password: r.password,
-                        })
-                    }}
+                    onClick={() => setPwFor(u)}
                   >
                     {t('비밀번호 변경')}
                   </button>
@@ -529,6 +522,18 @@ function RedisUsers({ users, reload, showCred }) {
           </tbody>
         </table>
       )}
+      <PasswordChangeModal
+        target={pwFor}
+        onClose={() => setPwFor(null)}
+        onSubmit={(password) => post(`/redis-users/${pwFor.id}/password`, { password })}
+        onDone={(r) => {
+          const u = pwFor
+          setPwFor(null)
+          toast.push(t('비밀번호를 바꿨습니다'), 'success')
+          reload()
+          showCred({ title: t('{username} 새 비밀번호', { username: u.username }), url: r.url, password: r.password })
+        }}
+      />
       {editing && (
         <RedisUserModal
           initial={editing.id ? editing : null}
@@ -607,6 +612,7 @@ export function MariaDBPage() {
             setCred({
               title: t('{name} 접속 정보', { name: r.name }),
               url: r.url,
+              password: r.password,
             })
           }}
         />

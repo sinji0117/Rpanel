@@ -2,6 +2,18 @@
 
 버전 번호는 [Semantic Versioning](https://semver.org/lang/ko/)을 따릅니다. 업데이트는 서버에서 `sudo rpanel-update`.
 
+## v0.23.0 — 2026-11-13
+
+**DB 비밀번호 직접 정하기 · 바꾸기 · 이벤트 로그의 무해한 경고를 정보로**
+
+- **DB 만들 때 비밀번호**: MariaDB 데이터베이스(MariaDB 메뉴 · 앱의 데이터베이스 탭) · 추가 계정 · MongoDB · Redis 계정을 만들 때 **자동 생성 (추천)** 또는 **직접 입력** 을 고릅니다.
+  직접 입력은 영문 · 숫자 · `_ . ~ -` 10~64자이고, 틀리면 만들기 버튼이 꺼집니다(서버도 다시 검사). 만든 뒤 비밀번호를 한 번 보여 줍니다.
+  전에는 MariaDB 데이터베이스의 기본 계정 비밀번호를 정할 수 없었습니다.
+- **비밀번호 변경**: 모든 계정의 **비밀번호 변경** 이 확인 창 대신 팝업으로 열리고, 자동 생성 · 직접 입력 중에 고릅니다. MariaDB 기본 계정도 직접 정할 수 있습니다.
+- 비밀번호는 helper 에 표준입력으로 넘깁니다 (명령줄 · 프로세스 목록에 남지 않음). helper `db-create <db> <user> stdin`.
+- **이벤트 로그**: `mariadb.service: Referenced but unset environment variable …: MYSQLD_OPTS, _WSREP_NEW_CLUSTER` 처럼 서비스 설정 파일에서 나오는 알려진 무해한 경고는 "정보" 로 보여 주고 경고 개수에서 뺍니다.
+  (Ubuntu · Debian 의 MariaDB 서비스가 시작 옵션 · Galera 클러스터용 빈 값을 쓸 때마다 systemd 가 남기는 줄로, 동작에는 영향이 없습니다.)
+
 ## v0.22.2 — 2026-11-13
 
 **고침: 대시보드 이벤트 로그에 Rpanel 만 나오고 nginx · MariaDB · Redis · cron 이 안 나옴**

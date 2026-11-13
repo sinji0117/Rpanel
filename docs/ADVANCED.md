@@ -310,7 +310,7 @@ scripts/test-all.sh                            # 위 전부를 CI 와 같은 순
 | GET/PUT/DELETE | `/api/apps/{id}` · GET/PUT `/env` · POST `/deploy` | 앱 |
 | GET/POST | `/api/apps/{id}/deployments`, `/api/deployments/{id}`, `/cancel`, `/rollback` | 배포·적용 기록 |
 | GET/POST | `/api/apps/{id}/service`, `/journal`, `/deploy-key`, `/webhook`, POST `/api/hooks/{slug}` | 운영 |
-| GET/POST/PUT/DELETE | `/api/databases`, `/api/databases/{id}` (앱 연결), `/password`, `/backups`, `/api/apps/{id}/databases`, `/api/apps/{id}/redis` | DB·Redis |
+| GET/POST/PUT/DELETE | `/api/databases` (`password` 선택), `/api/databases/{id}` (앱 연결), `/password` (`password` 선택, 없으면 자동 생성), `/backups`, `/api/apps/{id}/databases`, `/api/apps/{id}/redis` | DB·Redis |
 | POST/DELETE | `/api/databases/{id}/users`, `/users/{uid}`, `/users/{uid}/password` | DB 추가 계정 |
 | POST/PUT/DELETE | `/api/redis-users`, `/api/redis-users/{id}`, `/password` | Redis 계정 |
 | GET/POST/PUT/DELETE | `/api/backups`, `/api/apps/{id}/backups`, `/api/backups/{id}/restore`, `/download` | 백업 |

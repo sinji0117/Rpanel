@@ -29,8 +29,16 @@ fn level_of(priority: u8) -> &'static str {
     }
 }
 
-fn source_of(unit: &str, ident: &str) -> &'static str {
-    let u = if unit.is_empty() { ident } else { unit };
+/// `unit` = `_SYSTEMD_UNIT`(보낸 프로세스), `about` = `UNIT`(systemd 가 "어느 서비스에 대해" 남긴 기록)
+fn source_of(unit: &str, about: &str, ident: &str) -> &'static str {
+    // systemd(PID 1)의 "nginx.service 시작 · 실패" 기록은 보낸 쪽이 init.scope 라 그 서비스로 분류
+    let u = if !about.is_empty() && (unit.is_empty() || unit == "init.scope") {
+        about
+    } else if unit.is_empty() {
+        ident
+    } else {
+        unit
+    };
     if u.starts_with("rpanel") {
         "rpanel"
     } else if u.starts_with("nginx") {
@@ -100,11 +108,16 @@ pub fn parse_journal_line(line: &str) -> Option<Event> {
         return None;
     }
     let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    // 패널이 helper 를 부를 때마다 sudo 가 남기는 일상 기록(COMMAND · 세션 열림/닫힘)은 버림.
+    // sudo 의 오류(권한 거부 등, priority ≤ 4)는 그대로 보여 줌
+    if s("SYSLOG_IDENTIFIER") == "sudo" && priority >= 5 {
+        return None;
+    }
     Some(Event {
         id: 0,
         timestamp: iso(ts_us),
         level: level_of(priority),
-        source: source_of(&s("_SYSTEMD_UNIT"), &s("SYSLOG_IDENTIFIER")),
+        source: source_of(&s("_SYSTEMD_UNIT"), &s("UNIT"), &s("SYSLOG_IDENTIFIER")),
         message: clip(message),
         ts_us,
     })
@@ -277,6 +290,28 @@ mod tests {
         );
         assert!(parse_journal_line("not json").is_none());
         assert!(parse_journal_line(r#"{"PRIORITY":"6","MESSAGE":"no time"}"#).is_none());
+    }
+
+    #[test]
+    fn sudo_noise_dropped_and_systemd_unit_messages_classified() {
+        // 패널이 helper 를 부를 때마다 남는 sudo 기록 — 이게 최근 기록을 다 채워 다른 서비스가 안 보였음
+        for l in [
+            r#"{"__REALTIME_TIMESTAMP":"1","PRIORITY":"5","_SYSTEMD_UNIT":"rpanel.service","SYSLOG_IDENTIFIER":"sudo","MESSAGE":"  rpanel : PWD=/var/lib/rpanel ; USER=root ; COMMAND=/usr/local/lib/rpanel/rpanel-helper status x"}"#,
+            r#"{"__REALTIME_TIMESTAMP":"1","PRIORITY":"6","_SYSTEMD_UNIT":"rpanel.service","SYSLOG_IDENTIFIER":"sudo","MESSAGE":"pam_unix(sudo:session): session opened for user root(uid=0) by (uid=998)"}"#,
+        ] {
+            assert!(parse_journal_line(l).is_none(), "{l}");
+        }
+        // sudo 오류는 보여 줌
+        let l = r#"{"__REALTIME_TIMESTAMP":"1","PRIORITY":"2","_SYSTEMD_UNIT":"rpanel.service","SYSLOG_IDENTIFIER":"sudo","MESSAGE":"rpanel : command not allowed"}"#;
+        assert_eq!(parse_journal_line(l).unwrap().level, "error");
+        // systemd(PID 1)가 남긴 "redis-server.service 실패" → redis
+        let l = r#"{"__REALTIME_TIMESTAMP":"1","PRIORITY":"3","_SYSTEMD_UNIT":"init.scope","UNIT":"redis-server.service","SYSLOG_IDENTIFIER":"systemd","MESSAGE":"redis-server.service: Failed with result 'exit-code'."}"#;
+        assert_eq!(parse_journal_line(l).unwrap().source, "redis");
+        let l = r#"{"__REALTIME_TIMESTAMP":"1","PRIORITY":"6","_SYSTEMD_UNIT":"init.scope","UNIT":"nginx.service","SYSLOG_IDENTIFIER":"systemd","MESSAGE":"Started nginx.service"}"#;
+        assert_eq!(parse_journal_line(l).unwrap().source, "nginx");
+        // 보낸 쪽이 그 서비스면 그대로
+        let l = r#"{"__REALTIME_TIMESTAMP":"1","PRIORITY":"6","_SYSTEMD_UNIT":"cron.service","SYSLOG_IDENTIFIER":"CRON","MESSAGE":"(root) CMD (x)"}"#;
+        assert_eq!(parse_journal_line(l).unwrap().source, "cron");
     }
 
     #[test]

@@ -823,6 +823,22 @@ fn helper_system_log_whitelist() {
         );
     }
     assert!(run(&["system-events", "5"]).status.success());
+
+    // 패널 서비스 전체(_SYSTEMD_UNIT=rpanel.service 단독)를 고르면 helper 를 부를 때마다
+    // sudo 가 남기는 기록이 최근 이벤트를 다 채워 다른 서비스가 안 보임 (v0.22.2 에서 고침)
+    let src = std::fs::read_to_string(helper()).unwrap();
+    let start = src.find("  system-events)").unwrap();
+    let block = &src[start..start + src[start..].find(";;").unwrap()];
+    assert!(
+        block.contains("_SYSTEMD_UNIT=rpanel.service SYSLOG_IDENTIFIER=rpanel"),
+        "system-events must select only the panel's own log lines"
+    );
+    for u in ["nginx", "mariadb", "redis-server", "cron"] {
+        assert!(
+            block.contains(&format!("UNIT={u}.service")),
+            "{u} start/stop/fail lines"
+        );
+    }
 }
 
 #[test]

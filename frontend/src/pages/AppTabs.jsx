@@ -9,6 +9,7 @@ import { ago, bytes, CRON_PRESETS, dateTime } from '../lib/format'
 import { useFetch, useInterval } from '../lib/useFetch'
 import { t } from '../i18n'
 import { confirmDialog } from '../components/Dialog'
+import { PasswordChangeModal, PasswordChoice, passwordBody, passwordReady } from '../components/DbPassword'
 import { isServiceKind } from '../lib/kinds'
 
 export function Secret({ value }) {
@@ -146,6 +147,7 @@ export function DatabaseTab({ app, onChanged }) {
   const [form, setForm] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
+  const [pwFor, setPwFor] = useState(null)
 
   if (data.loading) return <Loading />
   const d = data.data
@@ -166,12 +168,23 @@ export function DatabaseTab({ app, onChanged }) {
 
   return (
     <div className="space-y-4">
+      <PasswordChangeModal
+        target={pwFor}
+        onClose={() => setPwFor(null)}
+        onSubmit={(password) => post(`/apps/${app.id}/databases/${pwFor.id}/password`, { password })}
+        onDone={() => {
+          setPwFor(null)
+          toast.push(t('비밀번호 교체됨 — 재배포하세요'), 'success')
+          data.reload(true)
+          onChanged?.()
+        }}
+      />
       <Section
         title="MariaDB"
         desc={t('DB와 전용 계정을 만들고 접속 URL을 환경변수로 자동 주입합니다 (기본 DATABASE_URL). 계정은 이 DB에만 권한이 있습니다. 만든 뒤 재배포해야 앱에 반영됩니다.')}
         actions={
           !form && (
-            <button className="btn-primary" onClick={() => setForm({ name: d.suggested_name, username: '', env_key: 'DATABASE_URL' })}>
+            <button className="btn-primary" onClick={() => setForm({ name: d.suggested_name, username: '', env_key: 'DATABASE_URL', password: null })}>
               {t('+ 데이터베이스')}
             </button>
           )
@@ -185,7 +198,7 @@ export function DatabaseTab({ app, onChanged }) {
               setBusy(true)
               setError(null)
               try {
-                await post(`/apps/${app.id}/databases`, form)
+                await post(`/apps/${app.id}/databases`, { ...form, password: passwordBody(form.password) })
                 toast.push(t('데이터베이스 {name} 생성됨 — 재배포하면 {env_key} 가 주입됩니다', { name: form.name, env_key: form.env_key }), 'success')
                 setForm(null)
                 data.reload(true)
@@ -205,11 +218,14 @@ export function DatabaseTab({ app, onChanged }) {
             <Field label={t('환경변수 이름')} htmlFor="db-env">
               <input id="db-env" className="input font-mono" value={form.env_key} onChange={(e) => setForm({ ...form, env_key: e.target.value })} />
             </Field>
+            <div className="sm:col-span-3">
+              <PasswordChoice value={form.password} onChange={(password) => setForm({ ...form, password })} />
+            </div>
             <div className="flex items-center justify-end gap-2 sm:col-span-3">
               <button type="button" className="btn-ghost" onClick={() => setForm(null)}>
                 {t('취소')}
               </button>
-              <button className="btn-primary" disabled={busy}>
+              <button className="btn-primary" disabled={busy || !passwordReady(form.password)}>
                 {busy ? t('만드는 중…') : t('만들기')}
               </button>
             </div>
@@ -235,12 +251,9 @@ export function DatabaseTab({ app, onChanged }) {
                     <button
                       className="btn-ghost px-2.5 py-1 text-xs"
                       disabled={busy}
-                      onClick={async () =>
-                        (await confirmDialog(t('비밀번호를 바꾸면 재배포 전까지 앱이 DB에 접속하지 못할 수 있습니다. 계속할까요?'))) &&
-                        act(() => post(`/apps/${app.id}/databases/${db.id}/password`), t('비밀번호 교체됨 — 재배포하세요'))
-                      }
+                      onClick={() => setPwFor({ id: db.id, username: db.username, note: t('비밀번호를 바꾸면 재배포 전까지 앱이 DB에 접속하지 못할 수 있습니다.') })}
                     >
-                      {t('비밀번호 교체')}
+                      {t('비밀번호 변경')}
                     </button>
                     <button
                       className="btn-danger px-2.5 py-1 text-xs"

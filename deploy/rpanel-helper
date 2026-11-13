@@ -361,12 +361,14 @@ registered_db() { [[ -f $REGISTRY ]] && grep -q "^$1 " "$REGISTRY"; }
 sql() { mariadb --batch --skip-column-names -e "$1"; }
 
 db_create() {
-  local name="$1" user="$2" pw
+  # 세 번째 인자 stdin: 비밀번호를 표준입력으로 받음 (패널이 정한 값 · 사용자가 넣은 값). 없으면 만들어서 출력.
+  local name="$1" user="$2" from="${3:-}" pw
   valid_db_ident "$name" 64; valid_db_ident "$user" 32
+  [[ -z "$from" || "$from" == stdin ]] || die "db-create: 세 번째 인자는 stdin 만"
   [[ -z "$(sql "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='$name'")" ]] \
     || die "데이터베이스 $name 이(가) 이미 있습니다 (패널은 기존 DB를 가져오지 않습니다)"
   [[ -z "$(sql "SELECT User FROM mysql.user WHERE User='$user'")" ]] || die "사용자 $user 이(가) 이미 있습니다"
-  pw="$(openssl rand -hex 24)"
+  if [[ "$from" == stdin ]]; then pw="$(read_password)"; else pw="$(openssl rand -hex 24)"; fi
   sql "CREATE DATABASE \`$name\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
        CREATE USER '$user'@'localhost' IDENTIFIED BY '$pw';
        GRANT ALL PRIVILEGES ON \`$name\`.* TO '$user'@'localhost';
@@ -374,7 +376,7 @@ db_create() {
   install -d -m 0750 -o root -g root /etc/rpanel
   touch "$REGISTRY"; chmod 0600 "$REGISTRY"
   echo "$name $user" >> "$REGISTRY"
-  echo "$pw"
+  if [[ "$from" == stdin ]]; then echo "created $name ($user)"; else echo "$pw"; fi
 }
 
 db_drop() {
@@ -3085,7 +3087,7 @@ case "$cmd" in
     [[ "$n" =~ ^[0-9]{1,4}$ ]] && (( n >= 1 && n <= 5000 )) || die "lines must be 1..5000"
     journalctl -u "$(cron_unit "$1" "$2").service" -n "$n" --no-pager -o short-iso 2>/dev/null || true
     ;;
-  db-create)   db_create "${1:-}" "${2:-}" ;;
+  db-create)   db_create "${1:-}" "${2:-}" "${3:-}" ;;
   db-drop)     db_drop "${1:-}" "${2:-}" ;;
   db-password) db_password "${1:-}" "${2:-}" ;;
   db-user-create)   db_user_create "${1:-}" "${2:-}" "${3:-}" ;;
@@ -3213,7 +3215,7 @@ case "$cmd" in
     echo "purged $1"
     ;;
   *)
-    die "usage: rpanel-helper prepare-app <slug> [dirs] | {install-unit|remove-unit|install-site|remove-site|purge-app} <slug> | svc {start|stop|restart} <slug> | status|journal <slug> | {install,remove,run}-cron|cron-status|cron-log <slug> <id> | db-{create,drop,password} <db> <user> | db-user-create <db> <user> <all|read> (pw stdin) | db-user-drop <db> <user> | db-user-password <db> <user> (pw stdin) | redis-user-set <user> <pattern> <rw|ro> (pw stdin) | redis-user-drop <user> | backup-db <slug> <db> <stamp> | backup-data <slug> <stamp> | restore-db <slug> <db> <file> | restore-data <slug> <file> | nginx-log <slug> access|error <lines> | site-create <slug> <user> <domain> <static|rust|python|node|java> | site-password <slug> (stdin) | site-account-create <slug> <user> <ssh|sftp> (pw stdin) | site-account-update <slug> <user> <ssh|sftp> <on|off> | site-account-password <slug> <user> (stdin) | site-account-keys <slug> <user> (stdin) | site-account-delete <slug> <user> | ssl-issue <slug> <email> <domain>... | ssl-custom|ssl-info|ssl-remove <slug> | backup-files <slug> <stamp> | restore-files <slug> <file> | backup-mongo <slug> <db> <stamp> | restore-mongo <slug> <db> <file> | runtime-install|runtime-remove <python|node|java|maven|gradle> <version> | system-log <panel|nginx|ssh|mariadb|redis> <lines> | system-events <count> | panel-domain-set <domain> <email> | panel-domain-remove | db-engine-upgrade|db-engine-downgrade <mariadb|mongodb|redis> <version> | panel-access <any|CIDR,...> | firewall-status | firewall-allow <port|a:b> <tcp|udp|any> <CIDR|any> | firewall-block <CIDR> | firewall-delete <num> [to] | firewall-enable | firewall-disable | security-scan | fail2ban-{status,disable} | fail2ban-enable <bantime> <findtime> <maxretry> <recidive 0|1> <CIDR,…|none> | fail2ban-unban <ip> | fail2ban-ban <sshd|recidive> <ip> | autoupdate-{status,run} | autoupdate-set <on|off> <security|all> <reboot 0|1> <HH:MM> <remove 0|1> | autoupdate-log <lines> | av-{status,install,cancel,update-db} | av-scan <all|slug> [panel|schedule] [quick 1|0] | av-schedule <off|daily|weekly> [HH:MM] | av-quarantine <n> <path> | av-restore|av-delete <id> | panel-realip <IP|CIDR|none> | panel-realip-status | server-reboot [secs] | server-reboot-{cancel,status} | panel-update-{start,status} | panel-update-log <lines> | tls-check <domain> [ip|none] | ssh-{port,status} | ssh-keys <user> | ssh-key-add <user> <key> | ssh-key-remove <user> <SHA256:…> | ssh-config <port> <password yes|no> <root prohibit-password|no|yes> <sites_password 1|0> | storage-set <backups|projects> <path|default> | term-site <slug> | term-root <panel-user-id> | term-root-status"
+    die "usage: rpanel-helper prepare-app <slug> [dirs] | {install-unit|remove-unit|install-site|remove-site|purge-app} <slug> | svc {start|stop|restart} <slug> | status|journal <slug> | {install,remove,run}-cron|cron-status|cron-log <slug> <id> | db-create <db> <user> [stdin] (pw stdin) | db-{drop,password} <db> <user> | db-user-create <db> <user> <all|read> (pw stdin) | db-user-drop <db> <user> | db-user-password <db> <user> (pw stdin) | redis-user-set <user> <pattern> <rw|ro> (pw stdin) | redis-user-drop <user> | backup-db <slug> <db> <stamp> | backup-data <slug> <stamp> | restore-db <slug> <db> <file> | restore-data <slug> <file> | nginx-log <slug> access|error <lines> | site-create <slug> <user> <domain> <static|rust|python|node|java> | site-password <slug> (stdin) | site-account-create <slug> <user> <ssh|sftp> (pw stdin) | site-account-update <slug> <user> <ssh|sftp> <on|off> | site-account-password <slug> <user> (stdin) | site-account-keys <slug> <user> (stdin) | site-account-delete <slug> <user> | ssl-issue <slug> <email> <domain>... | ssl-custom|ssl-info|ssl-remove <slug> | backup-files <slug> <stamp> | restore-files <slug> <file> | backup-mongo <slug> <db> <stamp> | restore-mongo <slug> <db> <file> | runtime-install|runtime-remove <python|node|java|maven|gradle> <version> | system-log <panel|nginx|ssh|mariadb|redis> <lines> | system-events <count> | panel-domain-set <domain> <email> | panel-domain-remove | db-engine-upgrade|db-engine-downgrade <mariadb|mongodb|redis> <version> | panel-access <any|CIDR,...> | firewall-status | firewall-allow <port|a:b> <tcp|udp|any> <CIDR|any> | firewall-block <CIDR> | firewall-delete <num> [to] | firewall-enable | firewall-disable | security-scan | fail2ban-{status,disable} | fail2ban-enable <bantime> <findtime> <maxretry> <recidive 0|1> <CIDR,…|none> | fail2ban-unban <ip> | fail2ban-ban <sshd|recidive> <ip> | autoupdate-{status,run} | autoupdate-set <on|off> <security|all> <reboot 0|1> <HH:MM> <remove 0|1> | autoupdate-log <lines> | av-{status,install,cancel,update-db} | av-scan <all|slug> [panel|schedule] [quick 1|0] | av-schedule <off|daily|weekly> [HH:MM] | av-quarantine <n> <path> | av-restore|av-delete <id> | panel-realip <IP|CIDR|none> | panel-realip-status | server-reboot [secs] | server-reboot-{cancel,status} | panel-update-{start,status} | panel-update-log <lines> | tls-check <domain> [ip|none] | ssh-{port,status} | ssh-keys <user> | ssh-key-add <user> <key> | ssh-key-remove <user> <SHA256:…> | ssh-config <port> <password yes|no> <root prohibit-password|no|yes> <sites_password 1|0> | storage-set <backups|projects> <path|default> | term-site <slug> | term-root <panel-user-id> | term-root-status"
     ;;
 esac
 }

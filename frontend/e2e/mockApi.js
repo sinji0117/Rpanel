@@ -1046,6 +1046,9 @@ export function createMockBackend({ needsSetup = false } = {}) {
     const dbUrl = (name, user, pw = 'secretpw') => `mysql://${user}:${pw}@127.0.0.1:3306/${name}`
     const redisUrl = (u) => `redis://${u.username}:${u.password}@127.0.0.1:6379/${u.db_index}`
     const pw = () => 'Gen' + Math.random().toString(36).slice(2, 14) + 'x9'
+    // 서버와 같은 비밀번호 규칙
+    const badPw = (p) => p != null && !/^[A-Za-z0-9_.~-]{10,64}$/.test(p)
+    const pwErr = (route) => json(route, 400, { error: 'bad_request', message: '비밀번호는 영문·숫자·_.~- 10~64자로 입력하세요 (비워 두면 자동 생성)' })
     if (path === '/databases' && method === 'GET')
       return json(route, 200, {
         databases: db.dbs.map((d) => ({
@@ -1053,7 +1056,7 @@ export function createMockBackend({ needsSetup = false } = {}) {
           app_id: d.app_id ?? null,
           app_name: db.apps.find((a) => a.id === d.app_id)?.name ?? null,
           users: [
-            { id: null, username: d.username, privileges: 'all', primary: true, url: dbUrl(d.name, d.username) },
+            { id: null, username: d.username, privileges: 'all', primary: true, url: dbUrl(d.name, d.username, d.password) },
             ...db.dbUsers.filter((u) => u.database_id === d.id).map((u) => ({ ...u, primary: false, url: dbUrl(d.name, u.username, u.password) })),
           ],
         })),
@@ -1065,9 +1068,10 @@ export function createMockBackend({ needsSetup = false } = {}) {
     if (path === '/databases' && method === 'POST') {
       if (!/^[a-z][a-z0-9_]{1,63}$/.test(body.name || '')) return json(route, 400, { error: 'bad_request', message: 'DB 이름은 소문자로 시작하는 소문자·숫자·_ 2~64자여야 합니다' })
       if (db.dbs.some((d) => d.name === body.name)) return json(route, 409, { error: 'conflict', message: '이미 사용 중인 DB 이름입니다' })
-      const d = { id: id(), app_id: body.app_id ?? null, name: body.name, username: body.username || body.name, env_key: body.env_key || 'DATABASE_URL', created_at: now() }
+      if (badPw(body.password)) return pwErr(route)
+      const d = { id: id(), app_id: body.app_id ?? null, name: body.name, username: body.username || body.name, env_key: body.env_key || 'DATABASE_URL', created_at: now(), password: body.password || pw() }
       db.dbs.push(d)
-      return json(route, 201, { ...d, url: dbUrl(d.name, d.username) })
+      return json(route, 201, { ...d, url: dbUrl(d.name, d.username, d.password) })
     }
     m = path.match(/^\/databases\/(\d+)(\/.*)?$/)
     if (m) {
@@ -1083,7 +1087,11 @@ export function createMockBackend({ needsSetup = false } = {}) {
         db.dbUsers = db.dbUsers.filter((u) => u.database_id !== d.id)
         return json(route, 204)
       }
-      if (sub === '/password') return json(route, 200, { ok: true, url: dbUrl(d.name, d.username, 'NewPrimary123') })
+      if (sub === '/password') {
+        if (badPw(body?.password)) return pwErr(route)
+        d.password = body?.password || 'NewPrimary123'
+        return json(route, 200, { ok: true, password: d.password, url: dbUrl(d.name, d.username, d.password) })
+      }
       if (sub === '/backups') {
         db.backups.unshift({
           id: id(),
@@ -1116,6 +1124,7 @@ export function createMockBackend({ needsSetup = false } = {}) {
       if (um) {
         const u = db.dbUsers.find((x) => x.id === Number(um[1]))
         if (um[2]) {
+          if (badPw(body?.password)) return pwErr(route)
           u.password = body?.password || pw()
           return json(route, 200, { ok: true, password: u.password, url: dbUrl(d.name, u.username, u.password) })
         }
@@ -1143,7 +1152,8 @@ export function createMockBackend({ needsSetup = false } = {}) {
     if (m) {
       const u = db.redisUsers.find((x) => x.id === Number(m[1]))
       if (m[2]) {
-        u.password = pw()
+        if (badPw(body?.password)) return pwErr(route)
+        u.password = body?.password || pw()
         return json(route, 200, { ok: true, password: u.password, url: redisUrl(u) })
       }
       if (method === 'PUT') {
@@ -1352,7 +1362,7 @@ export function createMockBackend({ needsSetup = false } = {}) {
       return json(route, 200, { allow: db.panelAllow, my_ip: '203.0.113.9', restricted: db.panelAllow.length > 0 })
     }
     // ── MongoDB ──
-    const mongoUrl = (d) => `mongodb://${d.username}:pw@127.0.0.1:27017/${d.name}?authSource=${d.name}`
+    const mongoUrl = (d) => `mongodb://${d.username}:${d.password || 'pw'}@127.0.0.1:27017/${d.name}?authSource=${d.name}`
     if (path === '/mongo' && method === 'GET')
       return json(route, 200, {
         configured: true,
@@ -1364,9 +1374,17 @@ export function createMockBackend({ needsSetup = false } = {}) {
     if (path === '/mongo' && method === 'POST') {
       if (!/^[a-z][a-z0-9_]{1,62}$/.test(body.name || '')) return json(route, 400, { error: 'bad_request', message: 'DB 이름 형식 오류' })
       if (db.mongos.some((d) => d.name === body.name)) return json(route, 409, { error: 'conflict', message: '이미 있는 이름입니다' })
-      const d = { id: id(), app_id: body.app_id ?? null, name: body.name, username: body.username || body.name, env_key: body.env_key || 'MONGODB_URL', created_at: now() }
+      if (body.password != null && !/^[A-Za-z0-9_.~-]{10,64}$/.test(body.password)) return json(route, 400, { error: 'bad_request', message: '비밀번호 형식 오류' })
+      const d = { id: id(), app_id: body.app_id ?? null, name: body.name, username: body.username || body.name, env_key: body.env_key || 'MONGODB_URL', created_at: now(), password: body.password || 'AutoMongo-pw-1' }
       db.mongos.push(d)
-      return json(route, 201, { database: d, url: mongoUrl(d), password: 'pw' })
+      return json(route, 201, { database: d, url: mongoUrl(d), password: d.password })
+    }
+    m = path.match(/^\/mongo\/(\d+)\/password$/)
+    if (m && method === 'POST') {
+      const d = db.mongos.find((x) => x.id === Number(m[1]))
+      if (body?.password != null && !/^[A-Za-z0-9_.~-]{10,64}$/.test(body.password)) return json(route, 400, { error: 'bad_request', message: '비밀번호 형식 오류' })
+      d.password = body?.password || 'AutoMongo-pw-2'
+      return json(route, 200, { url: mongoUrl(d), password: d.password })
     }
     m = path.match(/^\/mongo\/(\d+)$/)
     if (m && method === 'DELETE') {

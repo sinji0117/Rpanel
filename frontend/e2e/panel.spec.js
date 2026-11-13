@@ -376,10 +376,19 @@ test('DB·Redis 계정 추가·삭제, 백업 예약 추가·수정·실행·삭
   await page.getByRole('button', { name: '+ 데이터베이스' }).first().click()
   const create = page.getByRole('dialog', { name: '데이터베이스 만들기' })
   await create.getByLabel('DB 이름').fill('shop')
+  // 비밀번호: 기본은 자동 생성, "직접 입력" 을 고르면 규칙에 맞아야 만들 수 있음
+  await expect(create.getByRole('radio', { name: '자동 생성 (추천)' })).toBeChecked()
+  await create.getByRole('radio', { name: '직접 입력' }).check()
+  await page.keyboard.type('short')
+  await expect(create.getByLabel('비밀번호')).toHaveValue('short')
+  await expect(create.getByRole('button', { name: '만들기' })).toBeDisabled()
+  await create.getByLabel('비밀번호').fill('My_shop-pass.12')
   await create.getByRole('button', { name: '만들기' }).click()
   const cred = page.getByRole('dialog', { name: 'shop 접속 정보' })
   await expect(cred.getByText('mysql://shop:••••••@127.0.0.1:3306/shop')).toBeVisible()
+  await expect(cred.getByTestId('new-password')).toHaveText('My_shop-pass.12')
   await cred.getByRole('button', { name: '확인' }).click()
+  expect(backend.db.dbs.find((d) => d.name === 'shop').password).toBe('My_shop-pass.12')
   const card = page.getByTestId('db-shop')
   await expect(card.getByText('앱에 연결 안 됨')).toBeVisible()
 
@@ -388,6 +397,7 @@ test('DB·Redis 계정 추가·삭제, 백업 예약 추가·수정·실행·삭
   const form = page.getByRole('form', { name: 'shop 계정 추가' })
   await form.getByLabel('계정 이름').fill('shop_ro')
   await form.getByLabel('권한').selectOption('read')
+  await form.getByRole('radio', { name: '직접 입력' }).check()
   await form.getByLabel('비밀번호').fill('Report_pass_2026')
   await form.getByRole('button', { name: '계정 만들기' }).click()
   await expect(page.getByTestId('new-password')).toHaveText('Report_pass_2026')
@@ -399,6 +409,24 @@ test('DB·Redis 계정 추가·삭제, 백업 예약 추가·수정·실행·삭
   await form.getByRole('button', { name: '계정 만들기' }).click()
   await expect(form.getByRole('alert')).toContainText('이미 있습니다')
   await form.getByRole('button', { name: '취소' }).click()
+
+  // 관리: 기본 계정 비밀번호를 직접 정한 값으로 바꾸기
+  await card.getByRole('row').filter({ hasText: '기본' }).getByRole('button', { name: '비밀번호 변경' }).click()
+  const pwd = page.getByRole('dialog', { name: 'shop 비밀번호 변경' })
+  await pwd.getByRole('radio', { name: '직접 입력' }).check()
+  await pwd.getByLabel('비밀번호').fill('bad pw')
+  await expect(pwd.getByTestId('pw-change-submit')).toBeDisabled()
+  await pwd.getByLabel('비밀번호').fill('Changed_pass-99')
+  await pwd.getByTestId('pw-change-submit').click()
+  await expect(page.getByRole('dialog', { name: 'shop 새 비밀번호' }).getByTestId('new-password')).toHaveText('Changed_pass-99')
+  await page.getByRole('button', { name: '확인' }).click()
+  // 자동 생성으로 바꾸기 (추가 계정)
+  await card.getByRole('row').filter({ hasText: 'shop_ro' }).getByRole('button', { name: '비밀번호 변경' }).click()
+  const pwd2 = page.getByRole('dialog', { name: 'shop_ro 비밀번호 변경' })
+  await expect(pwd2.getByRole('radio', { name: '자동 생성 (추천)' })).toBeChecked()
+  await pwd2.getByTestId('pw-change-submit').click()
+  await expect(page.getByRole('dialog', { name: 'shop_ro 새 비밀번호' }).getByTestId('new-password')).toHaveText(/^Gen/)
+  await page.getByRole('button', { name: '확인' }).click()
 
   // 앱에 연결
   await card.getByRole('button', { name: '앱 연결' }).click()
@@ -908,6 +936,14 @@ test('MongoDB 메뉴와 앱 데이터베이스 탭', async ({ page }) => {
   await page.goto('/mongodb')
   await expect(page.getByText('MongoDB 8.0.4')).toBeVisible()
   await expect(page.getByText('example_api', { exact: true }).first()).toBeVisible()
+  // 관리: 기본 계정 비밀번호 직접 바꾸기
+  await page.getByTestId('mongo-example_api').getByRole('button', { name: '비밀번호 변경' }).first().click()
+  const pwd = page.getByRole('dialog', { name: 'example_api 비밀번호 변경' })
+  await pwd.getByRole('radio', { name: '직접 입력' }).check()
+  await pwd.getByLabel('비밀번호').fill('Mongo_pass-2026')
+  await pwd.getByTestId('pw-change-submit').click()
+  await expect(page.getByTestId('mongo-password')).toHaveText('Mongo_pass-2026')
+  expect(backend.db.mongos[0].password).toBe('Mongo_pass-2026')
 })
 
 test('프로젝트: 프런트·백엔드·관리자를 한 화면에서, /api/ 연결과 전체 배포', async ({ page }) => {

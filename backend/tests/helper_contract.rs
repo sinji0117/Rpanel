@@ -453,6 +453,12 @@ fn helper_rejects_bad_db_and_backup_args() {
         let out = run(&["db-drop", a, b]);
         assert!(!out.status.success(), "db-drop {a} {b} accepted");
     }
+    // 비밀번호는 표준입력으로만 — 세 번째 인자로 비밀번호를 넘기면 거부 (명령줄에 남음)
+    for third in ["My_password-123", "-", "stdin2"] {
+        let out = run(&["db-create", "ok_db", "ok_user", third]);
+        assert!(!out.status.success(), "db-create 3rd arg {third} accepted");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("stdin"));
+    }
     assert!(!run(&["backup-db", "app", "ok_db", "2026-10-13"])
         .status
         .success());

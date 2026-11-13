@@ -29,6 +29,23 @@ fn level_of(priority: u8) -> &'static str {
     }
 }
 
+/// 알려진 무해한 경고 — 서비스 설정 파일 자체에서 나오고 동작에는 영향이 없어 "정보" 로 보여 줍니다.
+/// (경고 개수에 넣으면 진짜 문제가 묻힘)
+const BENIGN_WARNINGS: &[&str] = &[
+    // Ubuntu · Debian 의 mariadb.service 가 시작 명령에 쓰는 $MYSQLD_OPTS · $_WSREP_NEW_CLUSTER
+    // (시작 옵션 · Galera 클러스터용, 보통 비어 있음) → systemd 가 시작할 때마다 한 줄 남김
+    "Referenced but unset environment variable evaluates to an empty string",
+];
+
+fn level_for(priority: u8, message: &str) -> &'static str {
+    let level = level_of(priority);
+    if level == "warn" && BENIGN_WARNINGS.iter().any(|p| message.contains(p)) {
+        "info"
+    } else {
+        level
+    }
+}
+
 /// `unit` = `_SYSTEMD_UNIT`(보낸 프로세스), `about` = `UNIT`(systemd 가 "어느 서비스에 대해" 남긴 기록)
 fn source_of(unit: &str, about: &str, ident: &str) -> &'static str {
     // systemd(PID 1)의 "nginx.service 시작 · 실패" 기록은 보낸 쪽이 init.scope 라 그 서비스로 분류
@@ -116,7 +133,7 @@ pub fn parse_journal_line(line: &str) -> Option<Event> {
     Some(Event {
         id: 0,
         timestamp: iso(ts_us),
-        level: level_of(priority),
+        level: level_for(priority, &message),
         source: source_of(&s("_SYSTEMD_UNIT"), &s("UNIT"), &s("SYSLOG_IDENTIFIER")),
         message: clip(message),
         ts_us,
@@ -290,6 +307,16 @@ mod tests {
         );
         assert!(parse_journal_line("not json").is_none());
         assert!(parse_journal_line(r#"{"PRIORITY":"6","MESSAGE":"no time"}"#).is_none());
+    }
+
+    #[test]
+    fn known_harmless_warning_is_info() {
+        let l = r#"{"__REALTIME_TIMESTAMP":"1","PRIORITY":"4","_SYSTEMD_UNIT":"init.scope","UNIT":"mariadb.service","SYSLOG_IDENTIFIER":"systemd","MESSAGE":"mariadb.service: Referenced but unset environment variable evaluates to an empty string: MYSQLD_OPTS, _WSREP_NEW_CLUSTER"}"#;
+        let e = parse_journal_line(l).unwrap();
+        assert_eq!((e.level, e.source), ("info", "mariadb"));
+        // 다른 경고는 그대로
+        let l = r#"{"__REALTIME_TIMESTAMP":"1","PRIORITY":"4","_SYSTEMD_UNIT":"mariadb.service","MESSAGE":"Aborted connection 12 to db"}"#;
+        assert_eq!(parse_journal_line(l).unwrap().level, "warn");
     }
 
     #[test]

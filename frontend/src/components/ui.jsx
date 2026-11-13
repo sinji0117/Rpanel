@@ -181,13 +181,28 @@ export function ErrorBox({ error }) {
 
 export function Modal({ open, title, onClose, children, wide = false }) {
   const ref = useRef(null)
+  const bodyRef = useRef(null)
+  // onClose 는 보통 `() => setX(null)` 처럼 그릴 때마다 새로 만들어집니다. 이걸 의존값으로 두면
+  // 글자를 칠 때마다 효과가 다시 돌아 포커스가 맨 앞의 ✕ 버튼으로 튀었습니다 (v0.22.1 고침).
+  const closeRef = useRef(onClose)
+  useEffect(() => {
+    closeRef.current = onClose
+  })
   useEffect(() => {
     if (!open) return
-    const onKey = (e) => e.key === 'Escape' && onClose?.()
+    const onKey = (e) => e.key === 'Escape' && closeRef.current?.()
     window.addEventListener('keydown', onKey)
-    ref.current?.querySelector('input,select,textarea,button')?.focus()
+    // 열릴 때 한 번만: 내용의 첫 입력칸 → 첫 버튼 → ✕ 순서. React autoFocus 로 이미 안에 포커스가 있으면 그대로.
+    if (!ref.current?.contains(document.activeElement)) {
+      const body = bodyRef.current
+      const first =
+        body?.querySelector('input:not([disabled]):not([type=hidden]),select:not([disabled]),textarea:not([disabled])') ||
+        body?.querySelector('button:not([disabled])') ||
+        ref.current?.querySelector('button')
+      first?.focus()
+    }
     return () => window.removeEventListener('keydown', onKey)
-  }, [open, onClose])
+  }, [open])
   if (!open) return null
   return (
     <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-black/60 p-4 pt-[8vh] backdrop-blur-sm">
@@ -198,7 +213,9 @@ export function Modal({ open, title, onClose, children, wide = false }) {
             ✕
           </button>
         </div>
-        <div className="p-5">{children}</div>
+        <div ref={bodyRef} className="p-5">
+          {children}
+        </div>
       </div>
     </div>
   )

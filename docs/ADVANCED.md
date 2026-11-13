@@ -272,20 +272,29 @@ cd frontend && npm install && npm run dev     # http://localhost:5173 (/api → 
 ```bash
 cd backend && cargo test                       # 단위 + helper 계약 + rpanel-files
 
-# 통합 테스트 (실제 MariaDB/Redis, dry-run 실행기, WebSocket 포함) — ⚠ 테스트 DB 내용을 지웁니다
+# 통합 테스트 (실제 MariaDB/Redis, dry-run 실행기 · 가짜 서버, WebSocket 포함) — ⚠ 테스트 DB 내용을 지웁니다
 RPANEL_TEST_DATABASE_URL=mysql://user:pw@127.0.0.1:3306/rpanel_test \
 RPANEL_TEST_REDIS_URL=redis://:pw@127.0.0.1:6379/15 \
-cargo test --test api
+cargo test --test api --test server_protect
 
 cd frontend && npm test                        # Vitest
 npx playwright install chromium && npm run e2e # E2E (가짜 API, 백엔드 불필요)
+
+scripts/test-all.sh                            # 위 전부를 CI 와 같은 순서로
 ```
+
+시나리오 목록과 새 기능을 넣을 때 쓸 테스트 규칙은 [테스트](testing.md) 에 있습니다.
 
 ## API 요약
 
 | 메서드 | 경로 | 설명 |
 |---|---|---|
 | GET | `/api/health` | DB·Redis 상태 |
+| GET/PUT/POST | `/api/security/fail2ban`, `/fail2ban/ban`, `/fail2ban/unban` | fail2ban (켜면 자동 설치) |
+| GET/PUT/POST | `/api/security/updates`, `/updates/run`, GET `/updates/log` | 자동 보안 업데이트 |
+| GET/POST/PUT | `/api/security/antivirus`, `/install`, `/scan`, `/cancel`, `/update-db`, `/quarantine`, `/restore`, `/delete`, PUT `/schedule` | 바이러스 검사 (ClamAV) |
+| GET/PUT | `/api/security/realip` | 앞단 프록시 뒤 실제 접속자 IP |
+| GET/POST | `/api/system/reboot` (`password`), POST `/reboot/cancel` | 서버 재시작 (10초 뒤, 취소 가능) |
 | GET/POST | `/api/auth/status`, `/setup`, `/login`, `/refresh`, `/logout`, `/me`, `/password`, `/ws-ticket` | 인증 |
 | GET/POST | `/api/sites` | 사이트 목록(응답 확인) / 만들기 (`type`: rust·python·html·proxy) |
 | GET/POST/PUT/DELETE | `/api/apps/{id}/accounts`, `/accounts/{aid}`, POST `/accounts/{aid}/password` | 사이트 계정(SSH·SFTP) |

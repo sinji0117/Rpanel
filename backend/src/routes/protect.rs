@@ -250,6 +250,9 @@ async fn auto_ignore(state: &AppState, my_ip: &str) -> Vec<String> {
     if let Some(p) = realip_proxy(state).await {
         v.push(p);
     }
+    // 같은 주소가 여러 경로로 들어올 수 있음 (내 IP 가 허용 목록에도 있는 경우 등)
+    let mut seen = std::collections::HashSet::new();
+    v.retain(|c| seen.insert(c.clone()));
     v
 }
 
@@ -289,8 +292,7 @@ fn f2b_json(kv: &Kv, s: &F2bSettings, auto: &[String]) -> Value {
 async fn f2b_view(state: &AppState, my_ip: &str) -> AppResult<Value> {
     let kv = status(state, "fail2ban-status").await?;
     let s: F2bSettings = setting(state, "fail2ban").await.unwrap_or_default();
-    let mut auto = auto_ignore(state, my_ip).await;
-    auto.dedup();
+    let auto = auto_ignore(state, my_ip).await;
     Ok(f2b_json(&kv, &s, &auto))
 }
 
@@ -843,51 +845,57 @@ pub fn spawn_av_watch(state: AppState) {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(600));
         loop {
             tick.tick().await;
-            let Some(v) = av_summary(&state).await else {
-                continue;
-            };
-            let last = &v["last"];
-            let infected = last["infected"].as_i64().unwrap_or(0);
-            let Some(fin) = last["finished"].as_i64() else {
-                continue;
-            };
-            if last["status"] != "infected" || infected == 0 {
-                continue;
-            }
-            if !crate::notify::cooldown(&state, &format!("av:{fin}"), 90 * 24 * 3600).await {
-                continue;
-            }
-            let target = last["target"].as_str().unwrap_or("all");
-            let body: String = v["found"]
-                .as_array()
-                .map(|a| {
-                    a.iter()
-                        .take(10)
-                        .map(|f| {
-                            format!(
-                                "{} — {}",
-                                f["path"].as_str().unwrap_or(""),
-                                f["sig"].as_str().unwrap_or("")
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                })
-                .unwrap_or_default();
-            crate::notify::emit(
-                &state,
-                crate::notify::Event::new(
-                    "malware",
-                    "error",
-                    "바이러스 검사에서 감염 파일 {n}개를 찾았습니다 ({target})",
-                    json!({ "n": infected, "target": target }),
-                )
-                .body(body)
-                .link("/security?tab=antivirus"),
-            )
-            .await;
+            av_watch_once(&state).await;
         }
     });
+}
+
+/// 마지막 검사에서 감염 파일을 찾았고 아직 알리지 않았으면 알림 → 알렸으면 true
+pub async fn av_watch_once(state: &AppState) -> bool {
+    let Some(v) = av_summary(state).await else {
+        return false;
+    };
+    let last = &v["last"];
+    let infected = last["infected"].as_i64().unwrap_or(0);
+    let Some(fin) = last["finished"].as_i64() else {
+        return false;
+    };
+    if last["status"] != "infected" || infected == 0 {
+        return false;
+    }
+    if !crate::notify::cooldown(state, &format!("av:{fin}"), 90 * 24 * 3600).await {
+        return false;
+    }
+    let target = last["target"].as_str().unwrap_or("all");
+    let body: String = v["found"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .take(10)
+                .map(|f| {
+                    format!(
+                        "{} — {}",
+                        f["path"].as_str().unwrap_or(""),
+                        f["sig"].as_str().unwrap_or("")
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default();
+    crate::notify::emit(
+        state,
+        crate::notify::Event::new(
+            "malware",
+            "error",
+            "바이러스 검사에서 감염 파일 {n}개를 찾았습니다 ({target})",
+            json!({ "n": infected, "target": target }),
+        )
+        .body(body)
+        .link("/security?tab=antivirus"),
+    )
+    .await;
+    true
 }
 
 // ───────────────────────── 패널 접속자의 실제 IP ─────────────────────────

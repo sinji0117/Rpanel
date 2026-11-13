@@ -6,6 +6,7 @@ pub mod dbengines;
 pub mod dbweb;
 pub mod dbweb_nosql;
 pub mod deployments;
+pub mod edge_https;
 pub mod files;
 pub mod mongo;
 pub mod notifications;
@@ -115,6 +116,9 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/security/antivirus/restore", post(protect::av_restore))
         .route("/security/antivirus/delete", post(protect::av_delete))
+        .route("/security/ssh", get(protect::ssh_get).put(protect::ssh_put))
+        .route("/security/ssh/keys", post(protect::ssh_key_add))
+        .route("/security/ssh/keys/remove", post(protect::ssh_key_remove))
         .route(
             "/security/realip",
             get(protect::realip_get).put(protect::realip_put),
@@ -269,6 +273,11 @@ pub fn router(state: AppState) -> Router {
         // 사이트 (사이트 유저 · SSL · 파일)
         .route("/sites", get(sites::list).post(site_admin::create))
         .route("/system/edge", get(site_admin::edge))
+        .route(
+            "/system/edge-https",
+            get(edge_https::get).put(edge_https::put),
+        )
+        .route("/system/edge-https/check", post(edge_https::check))
         .route(
             "/apps/{id}/site-user/password",
             put(site_admin::set_password),

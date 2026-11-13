@@ -199,7 +199,8 @@ mod tests {
         let mut buf = [0u8; 4096];
         let _ = tokio::time::timeout(Duration::from_secs(15), async {
             loop {
-                let n = p.read(&mut buf).await.unwrap();
+                // 셸이 끝나면 Linux 에서는 EOF 대신 EIO 가 옵니다
+                let n = p.read(&mut buf).await.unwrap_or(0);
                 if n == 0 {
                     break;
                 }
@@ -236,6 +237,9 @@ mod tests {
         assert!(read_until(&p, "TTY-OK").await.contains("TTY-OK"));
         p.write_all(b"hello\r").await.unwrap();
         assert!(read_until(&p, "got:hello").await.contains("got:hello"));
+        // 셸이 스스로 끝날 때까지 읽은 뒤 닫아야 함 — 바로 닫으면 끝나기 직전의 셸이
+        // SIGHUP 으로 죽어 종료 코드가 None 이 되는 경우가 있었음 (가끔 실패하던 테스트)
+        read_until(&p, "\u{0}").await;
         assert_eq!(p.close().await, Some(0));
     }
 

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import LogViewer from '../components/LogViewer'
 import { CardHeader, CopyButton, ErrorBox, Field, Loading, Modal, RefreshButton } from '../components/ui'
 import { useToast } from '../context/ToastContext'
@@ -376,12 +376,32 @@ export function SslTab({ app, onChanged }) {
 
   return (
     <div className="space-y-4">
-      {proxyMode && (
+      {proxyMode && d.edge_https?.enabled && d.mode === 'none' && (
+        <div
+          className={`rounded-lg border px-4 py-3 text-sm ${d.edge_https.ok === false ? 'border-fail/40 bg-fail/5 text-fail' : 'border-signal/30 bg-signal/5 text-signal'}`}
+          data-testid="edge-https-status"
+        >
+          {d.edge_https.ok == null
+            ? t('HTTPS 는 앞단 프록시가 처리합니다. 아직 확인하지 않았습니다.')
+            : d.edge_https.ok
+              ? d.edge_https.days == null
+                ? t('HTTPS 는 앞단 프록시가 처리합니다 · 인증서 정상')
+                : t('HTTPS 는 앞단 프록시가 처리합니다 · 인증서 정상, {n}일 남음', { n: d.edge_https.days })
+              : t('앞단 프록시 HTTPS 확인 실패: {err}', { err: d.edge_https.error })}{' '}
+          <Link to="/settings#edge-https" className="underline">
+            {t('설정')}
+          </Link>
+        </div>
+      )}
+      {proxyMode && !d.edge_https?.enabled && (
         <div className="rounded-lg border border-sky-400/30 bg-sky-400/10 px-4 py-3 text-sm text-sky-200">
           {tx(
             "이 서버는 {mode}로 설치되었습니다. HTTPS 인증서는 앞단 프록시(예: Nginx Proxy Manager)에서 발급·관리하세요. Let's Encrypt 확인 요청이 이 서버까지 오지 않기 때문입니다.",
             { mode: <b>{t('앞단 프록시 모드')}</b> },
-          )}
+          )}{' '}
+          <Link to="/settings#edge-https" className="underline">
+            {t('앞단 프록시 HTTPS 확인 켜기')}
+          </Link>
         </div>
       )}
       <section className="card p-5">
@@ -389,7 +409,13 @@ export function SslTab({ app, onChanged }) {
           <div>
             <h3 className="font-medium">{t('현재 상태')}</h3>
             <p className="mt-1 text-sm text-ink-400">
-              {d.mode === 'none' ? t('HTTPS 없음 (HTTP 로만 서비스)') : d.mode === 'letsencrypt' ? t("Let's Encrypt 인증서 (자동 갱신)") : t('직접 올린 인증서')}
+              {d.mode === 'none' && d.edge_https?.enabled
+                ? t('앞단 프록시가 HTTPS 처리')
+                : d.mode === 'none'
+                  ? t('HTTPS 없음 (HTTP 로만 서비스)')
+                  : d.mode === 'letsencrypt'
+                    ? t("Let's Encrypt 인증서 (자동 갱신)")
+                    : t('직접 올린 인증서')}
             </p>
           </div>
           {d.mode !== 'none' && (

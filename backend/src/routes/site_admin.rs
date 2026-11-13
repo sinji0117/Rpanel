@@ -451,6 +451,7 @@ pub async fn ssl_get(
         "force_https": app.force_https,
         "certificates": certs,
         "edge_mode": state.cfg.edge_mode,
+        "edge_https": crate::routes::edge_https::for_app(&state, app.id).await,
         "domains": app.domain_list(),
     })))
 }

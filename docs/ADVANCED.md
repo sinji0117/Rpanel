@@ -294,6 +294,9 @@ scripts/test-all.sh                            # 위 전부를 CI 와 같은 순
 | GET/PUT/POST | `/api/security/updates`, `/updates/run`, GET `/updates/log` | 자동 보안 업데이트 |
 | GET/POST/PUT | `/api/security/antivirus`, `/install`, `/scan`, `/cancel`, `/update-db`, `/quarantine`, `/restore`, `/delete`, PUT `/schedule` | 바이러스 검사 (ClamAV) |
 | GET/PUT | `/api/security/realip` | 앞단 프록시 뒤 실제 접속자 IP |
+| GET/PUT | `/api/security/ssh` (`password`, `port`, `password_login`, `root_login`, `sites_password`) | 서버 SSH 포트 · 로그인 방법 |
+| POST | `/api/security/ssh/keys` (`user`, `key`, `password`), `/ssh/keys/remove` (`user`, `fingerprint`, `password`) | 관리자 계정 SSH 키 |
+| GET/PUT/POST | `/api/system/edge-https` (`enabled`, `via`: auto·dns·IP), POST `/edge-https/check` | 앞단 프록시 HTTPS 인증서 확인 |
 | GET/POST | `/api/system/reboot` (`password`), POST `/reboot/cancel` | 서버 재시작 (10초 뒤, 취소 가능) |
 | GET/POST | `/api/system/update` (`password`) | 패널 업데이트 (`sudo rpanel-update` 를 뒤에서 실행) · 진행 상황 · 기록 |
 | GET/POST | `/api/auth/status`, `/setup`, `/login`, `/refresh`, `/logout`, `/me`, `/password`, `/ws-ticket` | 인증 |

@@ -581,6 +581,8 @@ fn av_json(kv: &Kv) -> Value {
             "data": kv.s("last.data_mb"),
             "errors": kv.n("last.errors").unwrap_or(0),
             "by": kv.s("last.by"),
+            "quick": kv.s("last.quick") != "0",
+            "reason": kv.s("last.reason"),
         })
     };
     let found: Vec<Value> = kv
@@ -625,6 +627,13 @@ fn av_json(kv: &Kv) -> Value {
         "mem_mb": kv.n("mem_mb").unwrap_or(0),
         "swap_mb": kv.n("swap_mb").unwrap_or(0),
         "running": kv.on("running"),
+        // 검사 중: 검사한 파일 수 / 전체 (전체는 세는 동안 없음, 검사 수는 서명을 불러오는 동안 0)
+        "progress": if kv.on("running") {
+            json!({ "done": kv.n("progress.done"), "total": kv.n("progress.total") })
+        } else {
+            Value::Null
+        },
+        "freshclam_error": kv.each("freshclam_error").collect::<Vec<_>>(),
         "schedule": { "when": when, "time": at },
         "last": last,
         "found": found,
@@ -676,6 +685,9 @@ pub struct ScanInput {
     /// all 또는 사이트 slug
     #[serde(default)]
     pub target: String,
+    /// 빠른 검사: node_modules · .git · 빌드 결과 · 캐시 폴더 건너뜀 (기본)
+    #[serde(default = "yes")]
+    pub quick: bool,
 }
 
 /// POST /api/security/antivirus/scan — 뒤에서 검사 시작
@@ -696,8 +708,16 @@ pub async fn av_scan(
             ok.ok_or_else(|| AppError::bad("없는 사이트입니다"))?
         }
     };
-    run(&state, &["av-scan", &target, "panel"]).await?;
-    audit::log(&state, Some(user.id), "security.av.scan", &target, &ip).await;
+    let quick = if b.quick { "1" } else { "0" };
+    run(&state, &["av-scan", &target, "panel", quick]).await?;
+    audit::log(
+        &state,
+        Some(user.id),
+        "security.av.scan",
+        &format!("{target}{}", if b.quick { " (quick)" } else { "" }),
+        &ip,
+    )
+    .await;
     Ok(Json(av_view(&state).await?))
 }
 
@@ -901,7 +921,7 @@ pub async fn av_watch_once(state: &AppState) -> bool {
 // ───────────────────────── 패널 접속자의 실제 IP ─────────────────────────
 
 /// 패널 Nginx 가 실제 IP 를 복원할 때 믿는 앞단 프록시 (없으면 None)
-async fn realip_proxy(state: &AppState) -> Option<String> {
+pub(crate) async fn realip_proxy(state: &AppState) -> Option<String> {
     let out = helper::call_quiet(state, &["panel-realip-status"])
         .await
         .ok()?;
@@ -1255,6 +1275,223 @@ pub async fn update_watch_once(state: &AppState) -> bool {
     true
 }
 
+// ───────────────────────── 서버 SSH ─────────────────────────
+
+fn split3(v: &str) -> (String, String, String, String) {
+    let mut it = v.splitn(4, '\t');
+    (
+        it.next().unwrap_or("").to_string(),
+        it.next().unwrap_or("").to_string(),
+        it.next().unwrap_or("").to_string(),
+        it.next().unwrap_or("").to_string(),
+    )
+}
+
+/// sshd -T 는 prohibit-password 를 옛 이름(without-password)으로 보여 줌
+fn root_login_name(s: &str) -> &str {
+    match s {
+        "without-password" | "prohibit-password" => "prohibit-password",
+        "no" => "no",
+        "yes" => "yes",
+        "forced-commands-only" => "forced-commands-only",
+        _ => "prohibit-password",
+    }
+}
+
+async fn ssh_view(state: &AppState) -> AppResult<Value> {
+    let kv = status(state, "ssh-status").await?;
+    let mut admins = Vec::new();
+    for a in kv.each("admin") {
+        let user = a.split('\t').next().unwrap_or("").to_string();
+        if user.is_empty() {
+            continue;
+        }
+        let keys: Vec<Value> = match helper::call_quiet(state, &["ssh-keys", &user]).await {
+            Ok(o) if o.code == 0 => Kv::parse(&o.stdout)
+                .each("key")
+                .map(split3)
+                .map(|(_, ty, fp, comment)| json!({ "type": ty, "fingerprint": fp, "comment": comment }))
+                .collect(),
+            _ => Vec::new(),
+        };
+        admins.push(json!({ "user": user, "keys": keys }));
+    }
+    let key_total: usize = admins
+        .iter()
+        .map(|a| a["keys"].as_array().map_or(0, Vec::len))
+        .sum();
+    Ok(json!({
+        "port": kv.n("port").unwrap_or(22),
+        "password_login": kv.s("password") != "no",
+        "root_login": root_login_name(kv.s("root_login")),
+        "sites_password": kv.on("sites_password") || kv.s("password") != "no",
+        "managed": kv.on("managed"),
+        "socket": kv.on("socket"),
+        "ufw": kv.on("ufw"),
+        "admins": admins,
+        "key_total": key_total,
+    }))
+}
+
+/// GET /api/security/ssh — 포트 · 로그인 방식 · 관리 계정 SSH 키
+pub async fn ssh_get(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Value>> {
+    user.require_admin()?;
+    Ok(Json(ssh_view(&state).await?))
+}
+
+#[derive(Deserialize)]
+pub struct SshConfigInput {
+    /// 내 패널 비밀번호 (다시 확인)
+    pub password: String,
+    pub port: u32,
+    pub password_login: bool,
+    #[serde(default = "prohibit")]
+    pub root_login: String,
+    /// 비밀번호 로그인을 꺼도 사이트 계정(SFTP)은 비밀번호 허용
+    #[serde(default = "yes")]
+    pub sites_password: bool,
+}
+fn prohibit() -> String {
+    "prohibit-password".into()
+}
+
+/// PUT /api/security/ssh — 포트 · 비밀번호 로그인 · root 로그인
+pub async fn ssh_put(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ClientIp(ip): ClientIp,
+    Json(b): Json<SshConfigInput>,
+) -> AppResult<Json<Value>> {
+    user.require_admin()?;
+    if !(1..=65535).contains(&b.port) {
+        return Err(AppError::bad("SSH 포트는 1~65535 사이로 정하세요"));
+    }
+    if !matches!(b.root_login.as_str(), "prohibit-password" | "no" | "yes") {
+        return Err(AppError::bad(
+            "root 로그인은 prohibit-password · no · yes 중 하나입니다",
+        ));
+    }
+    if !b.password_login && b.root_login == "yes" {
+        return Err(AppError::bad(
+            "비밀번호 로그인을 끄면 root 는 키로만 또는 막기를 고르세요",
+        ));
+    }
+    confirm_password(&state, &user, &b.password, "security.ssh_denied", &ip).await?;
+    let before = ssh_view(&state).await?;
+    let port = b.port.to_string();
+    let pw = if b.password_login { "yes" } else { "no" };
+    let sites = if b.sites_password { "1" } else { "0" };
+    run(&state, &["ssh-config", &port, pw, &b.root_login, sites]).await?;
+    audit::log(
+        &state,
+        Some(user.id),
+        "security.ssh",
+        &format!(
+            "port {}→{port} password={pw} root={} sites_password={sites}",
+            before["port"], b.root_login
+        ),
+        &ip,
+    )
+    .await;
+    notify(&state, "warning", "서버 SSH 설정을 바꿨습니다", "ssh").await;
+    Ok(Json(ssh_view(&state).await?))
+}
+
+#[derive(Deserialize)]
+pub struct SshKeyInput {
+    pub user: String,
+    #[serde(default)]
+    pub key: String,
+    #[serde(default)]
+    pub fingerprint: String,
+    /// 키 추가에만: 내 패널 비밀번호 (키는 서버 root 권한과 같으므로)
+    #[serde(default)]
+    pub password: String,
+}
+
+fn valid_unix_user(u: &str) -> AppResult<()> {
+    let ok = !u.is_empty()
+        && u.len() <= 32
+        && u.bytes()
+            .next()
+            .is_some_and(|c| c.is_ascii_lowercase() || c == b'_')
+        && u.bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-');
+    if ok {
+        Ok(())
+    } else {
+        Err(AppError::bad("잘못된 계정 이름입니다"))
+    }
+}
+
+/// POST /api/security/ssh/keys — 관리 계정에 SSH 공개 키 추가
+pub async fn ssh_key_add(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ClientIp(ip): ClientIp,
+    Json(b): Json<SshKeyInput>,
+) -> AppResult<Json<Value>> {
+    user.require_admin()?;
+    valid_unix_user(&b.user)?;
+    let key = b.key.trim();
+    if key.is_empty() || key.contains('\n') || key.len() > 9000 {
+        return Err(AppError::bad(
+            "공개 키 한 줄을 붙여 넣으세요 (.pub 파일 내용)",
+        ));
+    }
+    if key.contains("PRIVATE KEY") {
+        return Err(AppError::bad(
+            "개인 키입니다. 공개 키(.pub 파일 내용)를 넣으세요 — 개인 키는 절대 다른 곳에 붙여 넣지 마세요",
+        ));
+    }
+    confirm_password(&state, &user, &b.password, "security.ssh_denied", &ip).await?;
+    run(&state, &["ssh-key-add", &b.user, key]).await?;
+    let comment = key.split_whitespace().nth(2).unwrap_or("");
+    audit::log(
+        &state,
+        Some(user.id),
+        "security.ssh.key_add",
+        &format!("{} {comment}", b.user),
+        &ip,
+    )
+    .await;
+    notify(&state, "warning", "서버 SSH 키를 추가했습니다", "ssh").await;
+    Ok(Json(ssh_view(&state).await?))
+}
+
+/// POST /api/security/ssh/keys/remove
+pub async fn ssh_key_remove(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ClientIp(ip): ClientIp,
+    Json(b): Json<SshKeyInput>,
+) -> AppResult<Json<Value>> {
+    user.require_admin()?;
+    valid_unix_user(&b.user)?;
+    let fp = b.fingerprint.trim();
+    if !fp.starts_with("SHA256:") || fp.len() != 50 {
+        return Err(AppError::bad("잘못된 키 지문입니다"));
+    }
+    run(&state, &["ssh-key-remove", &b.user, fp]).await?;
+    audit::log(
+        &state,
+        Some(user.id),
+        "security.ssh.key_remove",
+        &format!("{} {fp}", b.user),
+        &ip,
+    )
+    .await;
+    Ok(Json(ssh_view(&state).await?))
+}
+
+/// 사이트 계정 접속 안내에 쓸 SSH 포트 (못 읽으면 22)
+pub(crate) async fn ssh_port(state: &AppState) -> u32 {
+    match helper::call_quiet(state, &["ssh-port"]).await {
+        Ok(o) if o.code == 0 => o.stdout.trim().parse().unwrap_or(22),
+        _ => 22,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1322,6 +1559,14 @@ mod tests {
         assert_eq!(v["history"][0]["scanned"], 42);
         assert_eq!(v["last"]["infected"], 1);
         assert_eq!(av_json(&Kv::parse("installed=0\n"))["last"], Value::Null);
+        let run = av_json(&Kv::parse(
+            "installed=1\nrunning=1\nprogress.done=200\nprogress.total=1000\n",
+        ));
+        assert_eq!(run["progress"], json!({"done": 200, "total": 1000}));
+        let cut = av_json(&Kv::parse("running=0\nlast.status=interrupted\nlast.reason=oom\nlast.quick=1\nfreshclam_error=403 from CDN\n"));
+        assert_eq!(cut["progress"], Value::Null);
+        assert_eq!(cut["last"]["reason"], "oom");
+        assert_eq!(cut["freshclam_error"], json!(["403 from CDN"]));
         assert_eq!(
             av_json(&Kv::parse("schedule=off\n"))["schedule"]["when"],
             "off"
@@ -1402,6 +1647,20 @@ mod tests {
         );
         assert_eq!(st("running=0\nstarted=1\nfinished=2\nrc=1\n"), "failed");
         assert_eq!(st("running=0\nstarted=1\n"), "interrupted");
+    }
+
+    #[test]
+    fn ssh_names() {
+        assert_eq!(root_login_name("without-password"), "prohibit-password");
+        assert_eq!(root_login_name("no"), "no");
+        assert!(
+            valid_unix_user("root").is_ok()
+                && valid_unix_user("admin1").is_ok()
+                && valid_unix_user("_svc").is_ok()
+        );
+        for bad in ["", "Root", "a b", "../x", "a;b", "1abc", &"a".repeat(33)] {
+            assert!(valid_unix_user(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

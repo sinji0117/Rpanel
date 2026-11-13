@@ -2140,6 +2140,47 @@ server_reboot_cancel() {
   echo "OK cancelled"
 }
 
+# ── 패널 업데이트 (화면의 '지금 업데이트') ──
+# sudo rpanel-update 를 그대로 뒤에서 실행합니다 (백업 · 실패 시 자동 되돌리기 포함).
+# 패널 서비스와 따로인 유닛(rpanel-self-update)이라 업데이트 중 패널이 다시 시작돼도 계속됩니다.
+
+UPD="${RPANEL_TEST_UPD:-$DATA/update}"
+UPD_UNIT=rpanel-self-update
+
+installed_version() { head -n1 /usr/share/rpanel/VERSION 2>/dev/null | cut -c1-80 || true; }
+
+panel_update_status() {
+  if systemctl is-active --quiet "$UPD_UNIT" 2>/dev/null; then echo running=1; else echo running=0; fi
+  echo "installed=$(installed_version)"
+  [[ -f "$UPD/state" ]] && sed -nE 's/^(started|finished|rc|from|to|by)=(.*)$/\1=\2/p' "$UPD/state"
+  return 0
+}
+
+# panel-update-log [줄] — 색 코드를 뺀 마지막 줄들
+panel_update_log() {
+  local n="${1:-200}"
+  [[ "$n" =~ ^[0-9]{1,4}$ ]] && (( n >= 1 && n <= 2000 )) || die "lines must be 1..2000"
+  [[ -f "$UPD/last.log" ]] || return 0
+  tail -n "$n" "$UPD/last.log" | sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g; s/\r//g'
+}
+
+panel_update_start() {
+  systemctl is-active --quiet "$UPD_UNIT" 2>/dev/null && die "이미 업데이트 중입니다"
+  [[ -x /usr/local/sbin/rpanel-update ]] || die "rpanel-update 가 없습니다. 서버에서 설치 스크립트로 다시 설치하세요"
+  install -d -m 0700 -o root -g root "$UPD"
+  local from; from="$(installed_version)"
+  printf '%s\n' "started=$(date +%s)" "from=$from" > "$UPD/state"
+  chmod 0600 "$UPD/state"
+  : > "$UPD/last.log"; chmod 0600 "$UPD/last.log"
+  systemctl reset-failed "$UPD_UNIT" >/dev/null 2>&1 || true
+  # 끝나면 결과(종료 코드 · 새 버전)를 state 에 남김 — helper 파일이 업데이트로 바뀌어도 상관없게 sh 한 줄로
+  systemd-run --quiet --unit="$UPD_UNIT" --collect -p Nice=5 --description="Rpanel self update" \
+    /bin/sh -c 'U="$1"; /usr/local/sbin/rpanel-update >>"$U/last.log" 2>&1; rc=$?; printf "finished=%s\nrc=%s\nto=%s\n" "$(date +%s)" "$rc" "$(head -n1 /usr/share/rpanel/VERSION 2>/dev/null | cut -c1-80)" >>"$U/state"; exit $rc' \
+    sh "$UPD" || die "업데이트를 시작하지 못했습니다"
+  logger -p auth.notice -t rpanel "panel update started from panel (from $from)" 2>/dev/null || true
+  echo "OK started"
+}
+
 # ── 패널 접속자의 실제 IP (앞단 프록시 뒤에 있을 때) ──
 # 패널 Nginx 가 앞단 프록시(Nginx Proxy Manager 등)가 보낸 X-Forwarded-For 로 실제 IP 를 복원합니다.
 # 패널 화면 · 로그인 기록 · 패널 접속 IP 제한이 모두 이 IP 를 씁니다.
@@ -2812,6 +2853,9 @@ case "$cmd" in
   server-reboot)        server_reboot "${1:-10}" ;;
   server-reboot-cancel) server_reboot_cancel ;;
   server-reboot-status) reboot_status ;;
+  panel-update-start)   panel_update_start ;;
+  panel-update-status)  panel_update_status ;;
+  panel-update-log)     panel_update_log "${1:-200}" ;;
   panel-realip-status) panel_realip_status ;;
   runtime-remove)  runtime_remove "${1:-}" "${2:-}" ;;
   storage-set)     storage_set "${1:-}" "${2:-}" ;;
@@ -2831,7 +2875,7 @@ case "$cmd" in
     echo "purged $1"
     ;;
   *)
-    die "usage: rpanel-helper prepare-app <slug> [dirs] | {install-unit|remove-unit|install-site|remove-site|purge-app} <slug> | svc {start|stop|restart} <slug> | status|journal <slug> | {install,remove,run}-cron|cron-status|cron-log <slug> <id> | db-{create,drop,password} <db> <user> | db-user-create <db> <user> <all|read> (pw stdin) | db-user-drop <db> <user> | db-user-password <db> <user> (pw stdin) | redis-user-set <user> <pattern> <rw|ro> (pw stdin) | redis-user-drop <user> | backup-db <slug> <db> <stamp> | backup-data <slug> <stamp> | restore-db <slug> <db> <file> | restore-data <slug> <file> | nginx-log <slug> access|error <lines> | site-create <slug> <user> <domain> <static|rust|python|node|java> | site-password <slug> (stdin) | site-account-create <slug> <user> <ssh|sftp> (pw stdin) | site-account-update <slug> <user> <ssh|sftp> <on|off> | site-account-password <slug> <user> (stdin) | site-account-keys <slug> <user> (stdin) | site-account-delete <slug> <user> | ssl-issue <slug> <email> <domain>... | ssl-custom|ssl-info|ssl-remove <slug> | backup-files <slug> <stamp> | restore-files <slug> <file> | backup-mongo <slug> <db> <stamp> | restore-mongo <slug> <db> <file> | runtime-install|runtime-remove <python|node|java|maven|gradle> <version> | system-log <panel|nginx|ssh|mariadb|redis> <lines> | system-events <count> | panel-domain-set <domain> <email> | panel-domain-remove | db-engine-upgrade|db-engine-downgrade <mariadb|mongodb|redis> <version> | panel-access <any|CIDR,...> | firewall-status | firewall-allow <port|a:b> <tcp|udp|any> <CIDR|any> | firewall-block <CIDR> | firewall-delete <num> [to] | firewall-enable | firewall-disable | security-scan | fail2ban-{status,disable} | fail2ban-enable <bantime> <findtime> <maxretry> <recidive 0|1> <CIDR,…|none> | fail2ban-unban <ip> | fail2ban-ban <sshd|recidive> <ip> | autoupdate-{status,run} | autoupdate-set <on|off> <security|all> <reboot 0|1> <HH:MM> <remove 0|1> | autoupdate-log <lines> | av-{status,install,cancel,update-db} | av-scan <all|slug> | av-schedule <off|daily|weekly> [HH:MM] | av-quarantine <n> <path> | av-restore|av-delete <id> | panel-realip <IP|CIDR|none> | panel-realip-status | server-reboot [secs] | server-reboot-{cancel,status} | storage-set <backups|projects> <path|default> | term-site <slug> | term-root <panel-user-id> | term-root-status"
+    die "usage: rpanel-helper prepare-app <slug> [dirs] | {install-unit|remove-unit|install-site|remove-site|purge-app} <slug> | svc {start|stop|restart} <slug> | status|journal <slug> | {install,remove,run}-cron|cron-status|cron-log <slug> <id> | db-{create,drop,password} <db> <user> | db-user-create <db> <user> <all|read> (pw stdin) | db-user-drop <db> <user> | db-user-password <db> <user> (pw stdin) | redis-user-set <user> <pattern> <rw|ro> (pw stdin) | redis-user-drop <user> | backup-db <slug> <db> <stamp> | backup-data <slug> <stamp> | restore-db <slug> <db> <file> | restore-data <slug> <file> | nginx-log <slug> access|error <lines> | site-create <slug> <user> <domain> <static|rust|python|node|java> | site-password <slug> (stdin) | site-account-create <slug> <user> <ssh|sftp> (pw stdin) | site-account-update <slug> <user> <ssh|sftp> <on|off> | site-account-password <slug> <user> (stdin) | site-account-keys <slug> <user> (stdin) | site-account-delete <slug> <user> | ssl-issue <slug> <email> <domain>... | ssl-custom|ssl-info|ssl-remove <slug> | backup-files <slug> <stamp> | restore-files <slug> <file> | backup-mongo <slug> <db> <stamp> | restore-mongo <slug> <db> <file> | runtime-install|runtime-remove <python|node|java|maven|gradle> <version> | system-log <panel|nginx|ssh|mariadb|redis> <lines> | system-events <count> | panel-domain-set <domain> <email> | panel-domain-remove | db-engine-upgrade|db-engine-downgrade <mariadb|mongodb|redis> <version> | panel-access <any|CIDR,...> | firewall-status | firewall-allow <port|a:b> <tcp|udp|any> <CIDR|any> | firewall-block <CIDR> | firewall-delete <num> [to] | firewall-enable | firewall-disable | security-scan | fail2ban-{status,disable} | fail2ban-enable <bantime> <findtime> <maxretry> <recidive 0|1> <CIDR,…|none> | fail2ban-unban <ip> | fail2ban-ban <sshd|recidive> <ip> | autoupdate-{status,run} | autoupdate-set <on|off> <security|all> <reboot 0|1> <HH:MM> <remove 0|1> | autoupdate-log <lines> | av-{status,install,cancel,update-db} | av-scan <all|slug> | av-schedule <off|daily|weekly> [HH:MM] | av-quarantine <n> <path> | av-restore|av-delete <id> | panel-realip <IP|CIDR|none> | panel-realip-status | server-reboot [secs] | server-reboot-{cancel,status} | panel-update-{start,status} | panel-update-log <lines> | storage-set <backups|projects> <path|default> | term-site <slug> | term-root <panel-user-id> | term-root-status"
     ;;
 esac
 }

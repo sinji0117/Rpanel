@@ -73,6 +73,10 @@ pub fn router(state: AppState) -> Router {
             get(protect::reboot_get).post(protect::reboot),
         )
         .route("/system/reboot/cancel", post(protect::reboot_cancel))
+        .route(
+            "/system/update",
+            get(protect::update_get).post(protect::update_start),
+        )
         // 보안
         .route("/security/check", get(security::check))
         .route("/security/firewall", get(security::firewall))

@@ -295,6 +295,7 @@ scripts/test-all.sh                            # 위 전부를 CI 와 같은 순
 | GET/POST/PUT | `/api/security/antivirus`, `/install`, `/scan`, `/cancel`, `/update-db`, `/quarantine`, `/restore`, `/delete`, PUT `/schedule` | 바이러스 검사 (ClamAV) |
 | GET/PUT | `/api/security/realip` | 앞단 프록시 뒤 실제 접속자 IP |
 | GET/POST | `/api/system/reboot` (`password`), POST `/reboot/cancel` | 서버 재시작 (10초 뒤, 취소 가능) |
+| GET/POST | `/api/system/update` (`password`) | 패널 업데이트 (`sudo rpanel-update` 를 뒤에서 실행) · 진행 상황 · 기록 |
 | GET/POST | `/api/auth/status`, `/setup`, `/login`, `/refresh`, `/logout`, `/me`, `/password`, `/ws-ticket` | 인증 |
 | GET/POST | `/api/sites` | 사이트 목록(응답 확인) / 만들기 (`type`: rust·python·html·proxy) |
 | GET/POST/PUT/DELETE | `/api/apps/{id}/accounts`, `/accounts/{aid}`, POST `/accounts/{aid}/password` | 사이트 계정(SSH·SFTP) |

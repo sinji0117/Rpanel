@@ -1023,6 +1023,25 @@ fn reboot_json(kv: &Kv) -> Value {
     })
 }
 
+/// 서버 전체에 영향을 주는 동작 전에 내 비밀번호를 다시 확인 (틀리면 감사 기록)
+async fn confirm_password(
+    state: &AppState,
+    user: &AuthUser,
+    pw: &str,
+    denied_action: &str,
+    ip: &str,
+) -> AppResult<()> {
+    let hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ?")
+        .bind(user.id)
+        .fetch_one(&state.db)
+        .await?;
+    if password::verify(pw, &hash) {
+        return Ok(());
+    }
+    audit::log(state, Some(user.id), denied_action, "bad password", ip).await;
+    Err(AppError::bad("비밀번호가 올바르지 않습니다"))
+}
+
 /// GET /api/system/reboot — 예약 여부 · 재시작 필요 · 켜진 시간
 pub async fn reboot_get(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Value>> {
     user.require_admin()?;
@@ -1045,21 +1064,7 @@ pub async fn reboot(
     Json(b): Json<RebootInput>,
 ) -> AppResult<Json<Value>> {
     user.require_admin()?;
-    let hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ?")
-        .bind(user.id)
-        .fetch_one(&state.db)
-        .await?;
-    if !password::verify(&b.password, &hash) {
-        audit::log(
-            &state,
-            Some(user.id),
-            "system.reboot_denied",
-            "bad password",
-            &ip,
-        )
-        .await;
-        return Err(AppError::bad("비밀번호가 올바르지 않습니다"));
-    }
+    confirm_password(&state, &user, &b.password, "system.reboot_denied", &ip).await?;
     run(&state, &["server-reboot", "10"]).await?;
     audit::log(&state, Some(user.id), "system.reboot", "in 10s", &ip).await;
     crate::notify::emit(
@@ -1086,6 +1091,168 @@ pub async fn reboot_cancel(
     Ok(Json(reboot_json(
         &status(&state, "server-reboot-status").await?,
     )))
+}
+
+// ───────────────────────── 패널 업데이트 ─────────────────────────
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn update_json(kv: &Kv, log: String) -> Value {
+    let rc = kv.n("rc");
+    let started = kv.n("started");
+    let running = kv.on("running");
+    // 유닛이 끝났는데 결과가 없음 = 업데이트가 중간에 끊김 (서버 재시작 등)
+    let status = if running {
+        "running"
+    } else if started.is_none() {
+        "none"
+    } else {
+        match rc {
+            Some(0) => "done",
+            Some(_) => "failed",
+            None => "interrupted",
+        }
+    };
+    json!({
+        "status": status,
+        "running": running,
+        "installed": kv.s("installed"),
+        "from": kv.s("from"),
+        "to": kv.s("to"),
+        "started": started,
+        "finished": kv.n("finished"),
+        "rc": rc,
+        "log": log,
+    })
+}
+
+async fn update_view(state: &AppState) -> AppResult<Value> {
+    let kv = status(state, "panel-update-status").await?;
+    let log = helper::call_quiet(state, &["panel-update-log", "300"])
+        .await
+        .map(|o| o.stdout)
+        .unwrap_or_default();
+    let mut v = update_json(&kv, log);
+    v["current"] = json!(env!("CARGO_PKG_VERSION"));
+    Ok(v)
+}
+
+/// GET /api/system/update — 업데이트 진행 상황 · 마지막 결과 · 기록
+pub async fn update_get(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Value>> {
+    user.require_admin()?;
+    Ok(Json(update_view(&state).await?))
+}
+
+#[derive(Deserialize)]
+pub struct UpdateInput {
+    pub password: String,
+}
+
+/// POST /api/system/update — sudo rpanel-update 를 뒤에서 실행 (백업 · 실패 시 자동 되돌리기 포함)
+pub async fn update_start(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ClientIp(ip): ClientIp,
+    Json(b): Json<UpdateInput>,
+) -> AppResult<Json<Value>> {
+    user.require_admin()?;
+    confirm_password(&state, &user, &b.password, "system.update_denied", &ip).await?;
+    run(&state, &["panel-update-start"]).await?;
+    let from = env!("CARGO_PKG_VERSION");
+    audit::log(
+        &state,
+        Some(user.id),
+        "system.update",
+        &format!("from v{from}"),
+        &ip,
+    )
+    .await;
+    crate::notify::emit(
+        &state,
+        crate::notify::Event::new(
+            "security",
+            "info",
+            "패널 업데이트를 시작했습니다",
+            json!({}),
+        )
+        .body(format!("v{from} · 요청한 곳: {ip}"))
+        .link("/"),
+    )
+    .await;
+    Ok(Json(update_view(&state).await?))
+}
+
+/// 2분마다: 끝난 업데이트가 있으면 결과를 한 번 알림 (업데이트 뒤 패널이 다시 시작돼도)
+pub fn spawn_update_watch(state: AppState) {
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(120));
+        loop {
+            tick.tick().await;
+            update_watch_once(&state).await;
+        }
+    });
+}
+
+/// 끝난 업데이트를 아직 알리지 않았으면 알림 → 알렸으면 true
+pub async fn update_watch_once(state: &AppState) -> bool {
+    let Ok(out) = helper::call_quiet(state, &["panel-update-status"]).await else {
+        return false;
+    };
+    if out.code != 0 {
+        return false;
+    }
+    let v = update_json(&Kv::parse(&out.stdout), String::new());
+    let Some(started) = v["started"].as_i64() else {
+        return false;
+    };
+    let status = v["status"].as_str().unwrap_or("");
+    if !matches!(status, "done" | "failed") {
+        return false;
+    }
+    // 하루 넘은 결과는 알리지 않음 (오래된 기록으로 울리지 않게)
+    if v["finished"]
+        .as_i64()
+        .is_some_and(|f| unix_now() - f > 24 * 3600)
+    {
+        return false;
+    }
+    if !crate::notify::cooldown(state, &format!("update:{started}"), 30 * 24 * 3600).await {
+        return false;
+    }
+    let ev = if status == "done" {
+        let to = v["to"]
+            .as_str()
+            .unwrap_or("")
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_string();
+        crate::notify::Event::new(
+            "security",
+            "info",
+            "패널을 {to} 로 업데이트했습니다",
+            json!({ "to": to }),
+        )
+    } else {
+        crate::notify::Event::new(
+            "security",
+            "error",
+            "패널 업데이트에 실패했습니다 (이전 버전으로 되돌림)",
+            json!({}),
+        )
+        .body(format!(
+            "종료 코드 {} — 대시보드의 업데이트 기록을 확인하세요",
+            v["rc"]
+        ))
+    };
+    crate::notify::emit(state, ev.link("/")).await;
+    true
 }
 
 #[cfg(test)]
@@ -1222,6 +1389,19 @@ mod tests {
         for p in ["203.0.113.9", "8.8.8.8", "100.128.0.1", "2001:db8::1"] {
             assert!(!is_private(p.parse().unwrap()), "{p}");
         }
+    }
+
+    #[test]
+    fn update_status_mapping() {
+        let st = |s: &str| update_json(&Kv::parse(s), String::new())["status"].clone();
+        assert_eq!(st("running=0\n"), "none");
+        assert_eq!(st("running=1\nstarted=1\n"), "running");
+        assert_eq!(
+            st("running=0\nstarted=1\nfinished=2\nrc=0\nto=v0.21.0 2026-11-13 ab12cd3\n"),
+            "done"
+        );
+        assert_eq!(st("running=0\nstarted=1\nfinished=2\nrc=1\n"), "failed");
+        assert_eq!(st("running=0\nstarted=1\n"), "interrupted");
     }
 
     #[test]

@@ -35,6 +35,7 @@ export function createMockBackend({ needsSetup = false } = {}) {
     av: { installed: false, running: false, last: null, found: [], quarantine: [], schedule: { when: 'off', time: '03:30' } },
     realipProxy: null,
     reboot: false,
+    update: { status: 'none', running: false, started: null, finished: null, rc: null, from: '', to: '', log: '', polls: 0 },
     // 2단계 인증 (인증 앱 코드는 항상 123456 으로 가정)
     totp: { enabled: false, recovery: [] },
     require2fa: false,
@@ -377,6 +378,19 @@ export function createMockBackend({ needsSetup = false } = {}) {
       if (method === 'PUT') db.realipProxy = body.proxy || null
       const seen = db.realipProxy ? '203.0.113.9' : '10.0.0.10'
       return json(route, 200, { proxy: db.realipProxy, seen_ip: seen, seen_private: !db.realipProxy, forwarded: db.realipProxy ? null : '203.0.113.9', added_allow: null })
+    }
+    if (path === '/system/update') {
+      const u = db.update
+      if (method === 'POST') {
+        if (body.password !== 'correct-horse-1') return json(route, 400, { error: 'bad_request', message: '비밀번호가 올바르지 않습니다' })
+        if (u.running) return json(route, 400, { error: 'bad_request', message: '이미 업데이트 중입니다' })
+        Object.assign(u, { status: 'running', running: true, started: 1, from: `v${PKG_VERSION}`, log: '▶ 업데이트 [##########--------------------] 1/3  새 버전 확인\n', polls: 0 })
+      } else if (u.running && ++u.polls >= 2) {
+        // 두 번 확인하면 끝난 것으로
+        Object.assign(u, { status: 'done', running: false, finished: 2, rc: 0, to: 'v9.9.9 2026-11-13 abc1234', log: u.log + '▶ 업데이트 [##############################] 3/3  새 버전 설치\n✔ 업데이트 완료\n' })
+      }
+      const { polls: _p, ...view } = u
+      return json(route, 200, { ...view, current: PKG_VERSION, installed: `v${PKG_VERSION}` })
     }
     if (path === '/system/reboot' && method === 'POST') {
       if (body.password !== 'correct-horse-1') return json(route, 400, { error: 'bad_request', message: '비밀번호가 올바르지 않습니다' })

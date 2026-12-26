@@ -9,6 +9,7 @@
 - **Docker 이미지** `ghcr.io/beripick/rpanel`: 패널 · Nginx · MariaDB · Redis 를 담은 컨테이너 하나로 Rpanel 을 씁니다 (x86_64 · ARM64). 비밀번호 · SSH 키 · 인증서는 이미지에 넣지 않고 처음 켤 때 만듭니다. 사용법: [Rpanel 을 Docker 로 실행하기](docs/docker-image.md)
 - **고침**: 패널 서비스의 `ProtectHome=true` 때문에 `/home` 이 읽기 전용으로 가려져, 사이트를 만들 때 사이트 계정의 폴더를 만들지 못할 수 있던 문제. 이 설정을 뺐습니다 (사이트 폴더는 0750 이라 패널 사용자는 전과 같이 읽지 못합니다).
 - 컨테이너(Docker · LXC)에 설치할 때는 스왑 파일과 게스트 에이전트를 만들지 않습니다.
+- 취약점이 알려진 라이브러리를 올렸습니다: cookie · serde_json · url · react-router · es-toolkit, 빌드 도구 vite · parse5.
 
 ## v0.24.0 — 2026-12-26
 

@@ -74,7 +74,7 @@ fatal: could not read Username for 'https://github.com': terminal prompts disabl
 
 | 할 일 | 방법 |
 |---|---|
-| 백엔드 만들기 | **백엔드 (API)** 묶음의 `+ 백엔드` → Rust · Python · Node.js · Java, 도메인은 비워 둬도 됩니다 (포트가 자동으로 정해집니다) |
+| 백엔드 만들기 | **백엔드 (API)** 묶음의 `+ 백엔드` → Rust · Python · Node.js · Java ([Docker 이미지](docker.md)도 가능), 도메인은 비워 둬도 됩니다 (포트가 자동으로 정해집니다) |
 | 프런트 만들기 | **프런트엔드** 묶음의 `+ 사용자 화면` → Static(React·Vite), 도메인 `example.com` |
 | 프런트 ↔ 백엔드 연결 | 프런트 카드의 **/api/ 연결**에서 백엔드를 고릅니다 → `example.com/api/…` 요청이 백엔드로 갑니다 |
 | 관리자 화면 | **프런트엔드** 묶음의 `+ 관리자 화면` → Static, 도메인 `admin.example.com`, **/api/ 연결**도 같은 백엔드로 |

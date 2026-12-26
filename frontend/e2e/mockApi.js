@@ -703,7 +703,8 @@ export function createMockBackend({ needsSetup = false } = {}) {
     }
     m = path.match(/^\/projects\/(\d+)\/apps$/)
     if (m && method === 'POST') {
-      if (!/^(https?|ssh):\/\/|^[\w.-]+@/.test(body.git_url)) return json(route, 400, { error: 'bad_request', message: 'Git URL 형식이 올바르지 않습니다' })
+      const docker = body.kind === 'docker'
+      if (!docker && !/^(https?|ssh):\/\/|^[\w.-]+@/.test(body.git_url)) return json(route, 400, { error: 'bad_request', message: 'Git URL 형식이 올바르지 않습니다' })
       const a = {
         id: id(),
         project_id: Number(m[1]),
@@ -711,7 +712,8 @@ export function createMockBackend({ needsSetup = false } = {}) {
         slug: body.slug || body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
         port: body.kind === 'static' ? null : 8100 + db.apps.length,
         status: 'idle',
-        source: 'git',
+        source: docker ? 'image' : 'git',
+        registry_login: null,
         ssl_mode: 'none',
         current_commit: null,
         current_release: null,
@@ -878,6 +880,11 @@ export function createMockBackend({ needsSetup = false } = {}) {
           .map((d) => ({ key: d.env_key, value: `mysql://${d.username}:secretpw@127.0.0.1:3306/${d.name}`, source: `MariaDB · ${d.name}` })),
         ...(a.redis_db != null ? [{ key: 'REDIS_URL', value: `redis://:pw@127.0.0.1:6379/${a.redis_db}`, source: `Redis · DB ${a.redis_db}` }] : []),
       ]
+      if (sub === '/registry') {
+        if (method === 'PUT' && body.password === 'wrong') return json(route, 400, { error: 'bad_request', message: 'ghcr.io 로그인 실패' })
+        a.registry_login = method === 'PUT' ? `ghcr.io ${body.username}` : null
+        return json(route, 200, a)
+      }
       if (sub === '/files') {
         const dir = url.searchParams.get('path') || ''
         const tree = db.files[a.id] || {}

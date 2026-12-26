@@ -635,6 +635,53 @@ test('Node.js · Java 사이트와 Git 앱 만들기, Java 런타임 설치', as
   await expect(mvRows.getByRole('row', { name: /^3/ }).getByText('기본', { exact: true })).toBeVisible()
 })
 
+test('Docker 이미지 앱: 만들기 → 비공개 레지스트리 로그인 → DB 접속 안내 → 설정', async ({ page }) => {
+  const backend = seededBackend()
+  await backend.install(page)
+  await page.goto('/projects/1')
+  await page.getByRole('button', { name: '+ 백엔드' }).first().click()
+  const form = page.getByRole('dialog')
+  await form.getByRole('radio', { name: /^Docker/ }).click()
+  await expect(form.getByLabel('Git 저장소')).toHaveCount(0)
+  await expect(form.getByLabel('프런트엔드 폴더')).toHaveCount(0)
+  await form.getByLabel('이름').fill('Shop Image')
+  await form.getByLabel('이미지', { exact: true }).fill('ghcr.io/me/shop:latest')
+  await form.getByLabel('컨테이너 포트').fill('3000')
+  await form.getByLabel('데이터 폴더').fill('/data')
+  await form.getByRole('button', { name: '앱 만들기' }).click()
+  await expect.poll(() => backend.db.apps.find((a) => a.name === 'Shop Image')?.kind).toBe('docker')
+  const app = backend.db.apps.find((a) => a.name === 'Shop Image')
+  expect(app).toMatchObject({ image: 'ghcr.io/me/shop:latest', container_port: 3000, docker_volumes: '/data', docker_memory_mb: 0, docker_host_network: false })
+
+  await page.goto(`/apps/${app.id}`)
+  await expect(page.getByText('ghcr.io/me/shop:latest')).toBeVisible()
+  await expect(page.getByRole('tab', { name: '크론' })).toHaveCount(0)
+
+  // 레지스트리 로그인: 틀린 토큰 → 맞는 토큰 → 로그아웃
+  await page.getByRole('tab', { name: '레지스트리 · 웹훅' }).click()
+  await page.getByLabel('사용자 이름').fill('me')
+  await page.getByLabel('비밀번호 또는 토큰').fill('wrong')
+  await page.getByRole('button', { name: '로그인', exact: true }).click()
+  await expect(page.getByText('ghcr.io 로그인 실패')).toBeVisible()
+  await page.getByLabel('비밀번호 또는 토큰').fill('ghp_ok')
+  await page.getByRole('button', { name: '로그인', exact: true }).click()
+  await expect(page.getByTestId('registry-login')).toHaveText('ghcr.io · me')
+
+
+  // DB 탭 안내 → 설정에서 서버 네트워크를 켜면 컨테이너 포트 칸이 없어지고 안내도 사라짐
+  await page.getByRole('tab', { name: '데이터베이스' }).click()
+  await expect(page.getByTestId('docker-db-warning')).toBeVisible()
+  await page.getByRole('tab', { name: '설정', exact: true }).click()
+  await page.getByRole('checkbox', { name: /서버의 DB · Redis 에 접속/ }).check()
+  await expect(page.getByLabel('컨테이너 포트')).toHaveCount(0)
+  await page.getByLabel('헬스체크 경로').fill('')
+  await page.getByRole('button', { name: '저장', exact: true }).click()
+  await expect.poll(() => app.docker_host_network).toBe(true)
+  expect(app.health_path).toBe('')
+  await page.getByRole('tab', { name: '데이터베이스' }).click()
+  await expect(page.getByTestId('docker-db-warning')).toHaveCount(0)
+})
+
 test('버전 표시 (지금 · GitHub) 와 런타임 버전 설치·기본 변경·앱별 선택', async ({ page }) => {
   const backend = seededBackend()
   await backend.install(page)

@@ -51,6 +51,24 @@ pub async fn call_long(
     .await
 }
 
+/// 오래 걸리고 진행 상황을 로그에 보여 줄 작업 (Docker 설치 · 이미지 받기)
+pub async fn call_stream(
+    state: &AppState,
+    args: &[&str],
+    log: &LogSink,
+    timeout_secs: u64,
+) -> anyhow::Result<CmdOutput> {
+    let helper = state.cfg.helper_path.display().to_string();
+    let mut full: Vec<&str> = vec!["-n", &helper];
+    full.extend_from_slice(args);
+    run_ok(
+        state.exec.as_ref(),
+        CmdSpec::new("sudo", &full).timeout(timeout_secs),
+        log,
+    )
+    .await
+}
+
 /// 표준입력으로 비밀값을 넘기는 호출 (명령줄·로그에 남지 않음)
 pub async fn call_stdin(
     state: &AppState,

@@ -55,6 +55,12 @@ fn app(kind: &str) -> App {
         csp_mode: "off".into(),
         csp_policy: None,
         low_ports: false,
+        image: None,
+        container_port: None,
+        docker_host_network: false,
+        docker_volumes: String::new(),
+        docker_memory_mb: 0,
+        registry_login: None,
         created_at: Utc::now(),
         updated_at: Utc::now(),
     }
@@ -1423,4 +1429,187 @@ fn helper_ssh_and_tls_args() {
         assert!(!run(bad).status.success(), "{bad:?} accepted");
     }
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+// ───────────── Docker 이미지 앱 ─────────────
+
+/// docker · systemctl 을 가짜 함수로 바꾸고 helper 함수를 실행. (성공 여부, 출력, 만든 유닛, env 파일)
+fn docker_run(script: &str) -> (bool, String, String, String) {
+    let dir = std::env::temp_dir().join(format!(
+        "rpanel-helper-docker-{}-{}",
+        std::process::id(),
+        rand_id()
+    ));
+    std::fs::create_dir_all(dir.join("units")).unwrap();
+    let full = format!(
+        "set -euo pipefail; export RPANEL_TEST_DOCKER_DIR='{0}/docker' RPANEL_TEST_UNIT_DIR='{0}/units'; source '{1}'; \
+         docker() {{ echo \"docker $*\"; }}; systemctl() {{ :; }}; {script}",
+        dir.display(),
+        helper()
+    );
+    let out = Command::new("bash").arg("-c").arg(full).output().unwrap();
+    let read = |p: &str| {
+        std::fs::read_to_string(dir.join(p))
+            .unwrap_or_default()
+            .replace(dir.to_str().unwrap(), "")
+    };
+    let res = (
+        out.status.success(),
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr),
+        read("units/rpanel-app-shop.service"),
+        read("docker/shop/env"),
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    res
+}
+
+#[test]
+fn docker_unit_is_built_by_helper() {
+    let (ok, out, unit, env) = docker_run(
+        "printf 'A=x \"y\" $z\\nPORT=80\\n' | main docker-install shop 7 8101 80 256 /data /app/up",
+    );
+    assert!(ok, "{out}");
+    let run = unit
+        .lines()
+        .find(|l| l.starts_with("ExecStart="))
+        .unwrap()
+        .to_string();
+    for want in [
+        "--name rpanel-app-shop",
+        "--publish 127.0.0.1:8101:80/tcp",
+        "--security-opt no-new-privileges",
+        "--pull never",
+        "--memory 256m",
+        ":/data --volume rpanel-shop-",
+        ":/app/up rpanel.local/app:shop.7",
+    ] {
+        assert!(run.contains(want), "{want}\n{run}");
+    }
+    for never in ["--privileged", "docker.sock", "--network", "--device"] {
+        assert!(!run.contains(never), "{never}\n{run}");
+    }
+    // 환경변수 값은 유닛(누구나 읽음)이 아니라 root 전용 파일에 그대로
+    assert_eq!(env, "A=x \"y\" $z\nPORT=80\n");
+    assert!(!unit.contains("\"y\""));
+
+    // 서버 네트워크: 포트를 열지 않고 낮은 포트 권한도 뺌
+    let (ok, out, unit, _) =
+        docker_run("printf 'PORT=8101\\n' | main docker-install shop 7 8101 host 0");
+    assert!(ok, "{out}");
+    assert!(unit.contains("--network host --cap-drop NET_BIND_SERVICE"));
+    assert!(!unit.contains("--publish") && !unit.contains("--memory"));
+}
+
+#[test]
+fn docker_rejects_dangerous_args() {
+    for args in [
+        "shop 7 80 80 0",
+        "shop 7 8101 '80 --privileged' 0",
+        "shop 7 8101 bridge 0",
+        "shop 'x --privileged' 8101 80 0",
+        "shop 7 8101 80 '1 --privileged'",
+        "'../x' 7 8101 80 0",
+        "shop 7 8101 80 0 /data:/etc",
+        "shop 7 8101 80 0 '/a --privileged'",
+        "shop 7 8101 80 0 /a/../b",
+        "shop 7 8101 80 0 /proc",
+        "shop 7 8101 80 0 relative",
+        "shop 7 8101",
+    ] {
+        let (ok, out, unit, _) =
+            docker_run(&format!("printf 'A=1\\n' | main docker-install {args}"));
+        assert!(!ok && unit.is_empty(), "accepted: {args}\n{out}");
+    }
+    // 값 없는 KEY 는 Docker 가 root 의 환경변수를 넣어 주므로 거부
+    for env in ["SECRET", "A=1\\nSECRET", "--x=1"] {
+        let (ok, _, unit, _) = docker_run(&format!(
+            "printf -- '{env}\\n' | main docker-install shop 7 8101 80 0"
+        ));
+        assert!(!ok && unit.is_empty(), "accepted env: {env}");
+    }
+    for image in [
+        "''",
+        "--help",
+        "'nginx --all'",
+        "'nginx;id'",
+        "Nginx",
+        "https://x/y",
+        "rpanel.local/app:other.1",
+    ] {
+        let (ok, out, ..) = docker_run(&format!("main docker-pull shop 7 {image}"));
+        assert!(!ok && !out.contains("docker pull"), "{image}: {out}");
+    }
+    for (reg, user) in [
+        ("--help", "me"),
+        ("ghcr.io/x", "me"),
+        ("ghcr.io", "-p"),
+        ("ghcr.io", "'a b'"),
+    ] {
+        let (ok, ..) = docker_run(&format!("echo pw | main docker-login shop {reg} {user}"));
+        assert!(!ok, "{reg} {user}");
+    }
+}
+
+#[test]
+fn docker_revert_restores_previous_unit_and_env() {
+    let (ok, out, unit, env) = docker_run(
+        "printf 'V=1\\n' | main docker-install shop 1 8101 80 0; \
+         printf 'V=2\\n' | main docker-install shop 2 8101 80 0; main docker-revert shop",
+    );
+    assert!(ok, "{out}");
+    assert!(out.contains("REVERTED"), "{out}");
+    assert!(unit.contains("rpanel.local/app:shop.1\n"), "{unit}");
+    assert_eq!(env, "V=1\n");
+    let (ok, out, ..) = docker_run(
+        "printf 'V=1\\n' | main docker-install shop 1 8101 80 0; main docker-revert shop",
+    );
+    assert!(ok && out.contains("NONE"), "{out}");
+}
+
+/// 백엔드와 helper 의 이미지 이름 규칙이 같은지 (한쪽만 바뀌면 화면에서는 저장되고 배포에서 실패)
+#[test]
+fn docker_image_rules_match_backend() {
+    for image in [
+        "nginx",
+        "nginx:1.29-alpine",
+        "me/my_app",
+        "me/my__app",
+        "ghcr.io/me/app:v1.2.3",
+        "10.0.0.5:5000/team/app",
+        "a..b",
+        "nginx:",
+        "nginx:-x",
+        "me//app",
+        "UPPER/app",
+        "a@sha256:12",
+    ] {
+        let (ok, ..) = docker_run(&format!("valid_image '{image}'"));
+        assert_eq!(ok, rpanel::validate::image(image).is_ok(), "{image}");
+    }
+}
+
+#[test]
+fn docker_sites_and_env() {
+    let mut a = app("docker");
+    a.source = "image".into();
+    a.container_port = Some(3000);
+    let conf = site_of(&a);
+    assert!(conf.contains("proxy_pass http://127.0.0.1:8101;"));
+    let (ok, err) = validate("validate_site", &conf, "example-api");
+    assert!(ok, "{err}\n{conf}");
+
+    use rpanel::{deploy::docker::env_lines, models::EnvVar};
+    let v = |k: &str, v: &str| EnvVar {
+        key: k.into(),
+        value: v.into(),
+    };
+    assert_eq!(
+        env_lines(&a, &[v("Q", "a \"b\" $c\n")]),
+        "PORT=3000\nBIND_ADDR=0.0.0.0:3000\nQ=a \"b\" $c\n"
+    );
+    a.docker_host_network = true;
+    assert_eq!(
+        env_lines(&a, &[v("PORT", "9")]),
+        "BIND_ADDR=127.0.0.1:8101\nPORT=9\n"
+    );
 }

@@ -604,6 +604,18 @@ async fn full_flow() {
             StatusCode::FORBIDDEN
         );
         assert_eq!(
+            ctx.req(
+                Method::PUT,
+                "/api/apps/1/registry",
+                Some(&vt),
+                None,
+                Some(json!({ "username": "me", "password": "tok" })),
+            )
+            .await
+            .status,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
             ctx.get("/api/notifications/settings", &vt).await.status,
             StatusCode::FORBIDDEN
         );
@@ -1865,6 +1877,149 @@ async fn full_flow() {
             .await;
         assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}");
     }
+
+    // ── Docker 이미지 앱 ──
+    let apps_uri = format!("/api/projects/{pid}/apps");
+    for bad in [
+        json!({"name":"Bad","kind":"docker","container_port":80}),
+        json!({"name":"Bad","kind":"docker","image":"nginx --privileged","container_port":80}),
+        json!({"name":"Bad","kind":"docker","image":"rpanel.local/app:x.1","container_port":80}),
+        json!({"name":"Bad","kind":"docker","image":"nginx"}),
+        json!({"name":"Bad","kind":"docker","image":"nginx","container_port":70000}),
+        json!({"name":"Bad","kind":"docker","image":"nginx","container_port":80,"docker_volumes":"/data:/etc"}),
+        json!({"name":"Bad","kind":"docker","image":"nginx","container_port":80,"docker_memory_mb":5}),
+    ] {
+        let r = ctx.post(&apps_uri, &t, bad.clone()).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad} {:?}", r.body);
+    }
+    let r = ctx
+        .post(
+            &apps_uri,
+            &t,
+            json!({"name":"Docker App","kind":"docker","image":"ghcr.io/me/app:latest","container_port":3000,
+                   "domains":"docker.example.com","docker_volumes":"/data, /app/uploads","docker_memory_mb":512,"low_ports":true}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    assert_eq!(r.body["source"], "image");
+    assert_eq!(r.body["docker_volumes"], "/data /app/uploads");
+    assert_eq!(r.body["low_ports"], false);
+    assert_eq!(r.body["git_url"], Value::Null);
+    let docker_id = r.body["id"].as_u64().unwrap();
+    let docker_port = r.body["port"].as_u64().expect("port");
+    let docker_uri = format!("/api/apps/{docker_id}");
+    // 레지스트리 로그인: 비밀번호는 응답 · 감사 기록에 없음
+    let r = ctx
+        .req(
+            Method::PUT,
+            &format!("{docker_uri}/registry"),
+            Some(&t),
+            None,
+            Some(json!({"username":"-u","password":"x"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    let r = ctx
+        .req(
+            Method::PUT,
+            &format!("{docker_uri}/registry"),
+            Some(&t),
+            None,
+            Some(json!({"username":"me","password":"tok-secret-1"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["registry_login"], "ghcr.io me");
+    assert!(!r.body.to_string().contains("tok-secret-1"));
+    let audit = ctx.get("/api/audit", &t).await.body.to_string();
+    assert!(audit.contains("app.registry_login") && !audit.contains("tok-secret-1"));
+    // 환경변수 값은 배포 로그에 남지 않고, 127.0.0.1 주소는 안내
+    ctx.req(
+        Method::PUT,
+        &format!("{docker_uri}/env"),
+        Some(&t),
+        None,
+        Some(json!({"vars":[{"key":"DATABASE_URL","value":"mysql://u:envsecret9@127.0.0.1/db"}]})),
+    )
+    .await;
+    let r = ctx
+        .post(&format!("{docker_uri}/deploy"), &t, json!({}))
+        .await;
+    let first = r.body["deployment_id"].as_u64().unwrap();
+    let d = wait_deploy(&ctx, &t, first).await;
+    assert_eq!(d["status"], "success", "{}", d["log"]);
+    let log = d["log"].as_str().unwrap();
+    for want in [
+        "docker-ensure".to_string(),
+        format!("docker-pull docker-app {first} ghcr.io/me/app:latest"),
+        format!("docker-install docker-app {first} {docker_port} 3000 512 /data /app/uploads"),
+        "DATABASE_URL 에 127.0.0.1".to_string(),
+        "install-site docker-app".to_string(),
+        "docker-prune docker-app".to_string(),
+    ] {
+        assert!(log.contains(&want), "{want}\n{log}");
+    }
+    assert!(!log.contains("envsecret9"), "{log}");
+    // 설정 변경: 서버 네트워크 + 헬스체크 비움
+    let r = ctx
+        .req(Method::PUT, &docker_uri, Some(&t), None,
+            Some(json!({"name":"Docker App","image":"ghcr.io/me/app:v2","docker_host_network":true,"health_path":""})))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["health_path"], "");
+    assert_eq!(r.body["container_port"], Value::Null);
+    // 웹훅: 코드 push 는 건너뛰고(이미지가 아직 없음) 토큰만 있는 호출은 배포
+    let hook = ctx.get(&format!("{docker_uri}/webhook"), &t).await.body;
+    let hook_uri = format!(
+        "/api/hooks/docker-app?token={}",
+        hook["token"].as_str().unwrap()
+    );
+    let r = ctx
+        .req(
+            Method::POST,
+            &hook_uri,
+            None,
+            None,
+            Some(json!({"ref":"refs/heads/other"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{:?}", r.body);
+    let d = wait_deploy(&ctx, &t, r.body["deployment_id"].as_u64().unwrap()).await;
+    assert_eq!(d["status"], "success", "{}", d["log"]);
+    let log = d["log"].as_str().unwrap();
+    assert!(log.contains(&format!(" {docker_port} host 0")), "{log}");
+    // 되돌리기: 이전 배포의 이미지로 다시 실행
+    let r = ctx
+        .post(&format!("/api/deployments/{first}/rollback"), &t, json!({}))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert!(r.body["log"]
+        .as_str()
+        .unwrap()
+        .contains(&format!("docker-install docker-app {first} ")));
+    // 크론은 컨테이너 앱에서 쓸 수 없음
+    let r = ctx
+        .post(
+            &format!("{docker_uri}/cron"),
+            &t,
+            json!({"name":"x","schedule":"daily","command":"ls"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{:?}", r.body);
+    let r = ctx
+        .req(
+            Method::DELETE,
+            &format!("{docker_uri}/registry"),
+            Some(&t),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(r.body["registry_login"], Value::Null);
+    let r = ctx
+        .req(Method::DELETE, &docker_uri, Some(&t), None, None)
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.body);
 
     // ── 런타임 버전 ──
     let r = ctx.get("/api/runtimes", &t).await;

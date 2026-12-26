@@ -9,6 +9,7 @@ import { del, get, post, put } from '../lib/api'
 import { ago, duration, mergeEnv, parseDotenv, shortSha } from '../lib/format'
 import { useFetch, useInterval } from '../lib/useFetch'
 import { BackupTab, CronTab, DatabaseTab, NginxLogTab } from './AppTabs'
+import { RegistryTab } from './RegistryTab'
 import { AccountsTab } from './SiteAccounts'
 import { SiteTerminalTab } from './SiteTerminal'
 import { AppRuntimePicker } from './Runtimes'
@@ -46,7 +47,9 @@ export default function AppDetail() {
   if (app.error) return <ErrorBox error={app.error} />
   const a = app.data
   const isService = isServiceKind(a.kind)
-  const isGit = a.source === 'git'
+  const isDocker = a.source === 'image'
+  // 새 버전을 받아 배포하는 앱 (파일 사이트 · 프록시는 '적용')
+  const isGit = a.source === 'git' || isDocker
   const isFiles = a.source === 'files'
   const wantedTab = tabState ?? (isGit ? 'deployments' : isFiles ? 'files' : 'settings')
   const inProgress = a.status === 'deploying' || queued
@@ -96,7 +99,7 @@ export default function AppDetail() {
         { id: 'backups', label: t('백업') },
         ...(isService
           ? [
-              { id: 'cron', label: t('크론') },
+              ...(isDocker ? [] : [{ id: 'cron', label: t('크론') }]),
               { id: 'logs', label: t('서비스 로그') },
             ]
           : []),
@@ -106,7 +109,7 @@ export default function AppDetail() {
               { id: 'nginx', label: t('Nginx 로그') },
             ]
           : []),
-        { id: 'git', label: t('Git · 웹훅') },
+        { id: 'git', label: isDocker ? t('레지스트리 · 웹훅') : t('Git · 웹훅') },
         { id: 'settings', label: t('설정') },
       ]
     : isFiles
@@ -186,11 +189,11 @@ export default function AppDetail() {
           {isGit && (
             <>
               <div>
-                <dt className="inline">{t('브랜치')} </dt>
-                <dd className="inline font-mono text-ink-300">{a.git_branch}</dd>
+                <dt className="inline">{isDocker ? t('이미지') : t('브랜치')} </dt>
+                <dd className="inline font-mono text-ink-300">{isDocker ? a.image : a.git_branch}</dd>
               </div>
               <div>
-                <dt className="inline">{t('커밋')} </dt>
+                <dt className="inline">{isDocker ? 'digest' : t('커밋')} </dt>
                 <dd className="inline font-mono text-ink-300">{shortSha(a.current_commit)}</dd>
               </div>
             </>
@@ -230,7 +233,7 @@ export default function AppDetail() {
       {tab === 'cron' && <CronTab app={a} />}
       {tab === 'nginx' && <NginxLogTab app={a} />}
       {tab === 'logs' && <JournalTab app={a} />}
-      {tab === 'git' && <GitTab app={a} onSaved={(n) => app.setData(n)} />}
+      {tab === 'git' && (isDocker ? <RegistryTab app={a} onSaved={(n) => app.setData(n)} /> : <GitTab app={a} onSaved={(n) => app.setData(n)} />)}
       {tab === 'files' && <FileManager app={a} />}
       {tab === 'ssl' && <SslTab app={a} onChanged={() => app.reload(true)} />}
       {tab === 'accounts' && <AccountsTab app={a} />}
@@ -328,7 +331,7 @@ function DeploymentsTab({ app, selected, onSelect, onChanged }) {
             <tr>
               <th className="px-5 py-3 font-medium">#</th>
               <th className="px-3 py-3 font-medium">{t('상태')}</th>
-              <th className="px-3 py-3 font-medium">{t('커밋')}</th>
+              <th className="px-3 py-3 font-medium">{app.source === 'image' ? 'digest' : t('커밋')}</th>
               <th className="px-3 py-3 font-medium">{t('소요')}</th>
               <th className="px-3 py-3 font-medium">{t('시작')}</th>
               <th className="px-5 py-3" />
@@ -754,7 +757,8 @@ function SettingsTab({ app, onSaved }) {
         <p className="mt-1 text-sm text-ink-400">
           {tx('systemd 서비스({unit}), Nginx 사이트, 빌드·릴리스 파일, 배포 기록을 모두 지웁니다. 되돌릴 수 없습니다.', {
             unit: <span className="font-mono">rpanel-app-{app.slug}</span>,
-          })}
+          })}{' '}
+          {app.source === 'image' && t('컨테이너와 데이터 폴더의 내용도 지워집니다.')}
         </p>
         {activeDeploy && (
           <ActiveDeployNotice dep={activeDeploy} onChanged={reloadActive}>

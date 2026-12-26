@@ -310,11 +310,15 @@ async fn run(
     let paths = AppPaths::new(&state.cfg.data_dir, &app.slug);
 
     log.line(format!(
-        "Rpanel 배포 #{deploy_id} — {} ({}) · {} · 브랜치 {}{}",
+        "Rpanel 배포 #{deploy_id} — {} ({}) · {} · {}{}",
         app.name,
         app.slug,
         kind.as_str(),
-        app.git_branch,
+        if kind == AppKind::Docker {
+            format!("이미지 {}", app.image())
+        } else {
+            format!("브랜치 {}", app.git_branch)
+        },
         if exec.is_dry_run() {
             " · DRY-RUN 모드"
         } else {
@@ -354,6 +358,9 @@ async fn run(
         .execute(&state.db)
         .await?;
 
+    if kind == AppKind::Docker {
+        return super::docker::deploy(state, deploy_id, &app, &vars, log).await;
+    }
     if app.source() != Source::Git {
         return apply_site(state, deploy_id, &app, &vars, &paths, log).await;
     }
@@ -560,7 +567,7 @@ async fn run(
     }
 
     match kind {
-        AppKind::Proxy => {
+        AppKind::Proxy | AppKind::Docker => {
             bail!("Git 배포는 rust / python / node / java / static 만 지원합니다")
         }
         AppKind::Node => {
@@ -1404,6 +1411,11 @@ pub async fn rollback(
     deploy_id: u64,
     commit: Option<String>,
 ) -> anyhow::Result<String> {
+    if app.kind() == AppKind::Docker {
+        let out = super::docker::rollback(state, app, deploy_id).await?;
+        set_release(state, app, deploy_id, commit).await?;
+        return Ok(out);
+    }
     let exec = state.exec.as_ref();
     let log = LogSink::capture();
     let paths = AppPaths::new(&state.cfg.data_dir, &app.slug);
@@ -1425,6 +1437,16 @@ pub async fn rollback(
     if app.kind().is_service() {
         helper::call(state, &["svc", "restart", &app.slug], &log).await?;
     }
+    set_release(state, app, deploy_id, commit).await?;
+    Ok(log.contents())
+}
+
+async fn set_release(
+    state: &AppState,
+    app: &App,
+    deploy_id: u64,
+    commit: Option<String>,
+) -> anyhow::Result<()> {
     sqlx::query(
         "UPDATE apps SET status = 'running', current_release = ?, current_commit = ? WHERE id = ?",
     )
@@ -1433,7 +1455,7 @@ pub async fn rollback(
     .bind(app.id)
     .execute(&state.db)
     .await?;
-    Ok(log.contents())
+    Ok(())
 }
 
 #[cfg(test)]

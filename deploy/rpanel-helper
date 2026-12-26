@@ -9,6 +9,7 @@
 #   - systemd 유닛: rpanel-app 사용자로만 실행, 허용된 키만, 경로는 앱 디렉토리 안
 #   - Nginx 사이트: 허용된 지시어만, root/로그/프록시 대상 경로 고정, 다른 사이트와 도메인 중복 금지
 #   - 사이트 유저: rpanel-sites 그룹, /home/<user> 만, 레지스트리(/etc/rpanel/site-users)에 있는 것만 삭제
+#   - Docker: 이미지 이름 · 포트 · 볼륨 경로만 받고 실행 옵션은 helper 가 정함 (서버 폴더 연결 · privileged 불가)
 #   - SSL: Let's Encrypt(webroot) / 사용자 인증서(키 일치 검사)
 set -euo pipefail
 umask 022
@@ -611,6 +612,9 @@ backup_data() {
   local slug="$1" stamp="$2" dir out
   valid_stamp "$stamp"
   dir="$(backup_dir "$slug")"; out="$dir/$stamp-data.tar.gz"
+  if is_docker_app "$slug"; then
+    docker_backup "$slug" "$out"; mv "$out.part" "$out"; finish_file "$out"; return
+  fi
   own_app_dir "$slug"
   install -d -o "$RUN_USER" -g "$RUN_USER" -m 0750 "$DATA/apps/$slug/data"
   tar -C "$DATA/apps/$slug" -czf "$out.part" data || { rm -f "$out.part"; die "tar 실패"; }
@@ -633,6 +637,7 @@ restore_data() {
   local slug="$1" file="$2" path unit was_active=0 app="$DATA/apps/$1"
   valid_backup_file "$file"; [[ "$file" == *-data.tar.gz ]] || die "data 백업이 아닙니다"
   path="$BACKUPS/$slug/$file"; [[ -f "$path" && ! -L "$path" ]] || die "백업 파일이 없습니다"
+  if is_docker_app "$slug"; then docker_restore "$slug" "$path"; echo "restored data from $file"; return; fi
   # 아카이브 안 경로 검사: data/ 아래만, 절대경로·.. 금지
   if tar -tzf "$path" | grep -Ev '^data(/|$)' | grep . >/dev/null; then die "아카이브에 허용되지 않은 경로가 있습니다"; fi
   if tar -tzf "$path" | grep -E '(^|/)\.\.(/|$)' >/dev/null; then die "아카이브에 .. 경로가 있습니다"; fi
@@ -2813,6 +2818,225 @@ runtime_remove() {
   echo "removed $lang $v"
 }
 
+# ───────────────────────── Docker 이미지 앱 ─────────────────────────
+# Docker 데몬을 쓸 수 있으면 root 와 같으므로, 패널에는 docker 그룹을 주지 않고 여기 명령만 허용합니다.
+#   - 유닛은 패널이 만든 파일을 받지 않고, 검사한 값으로 helper 가 직접 씁니다
+#     (서버 폴더 연결 · --privileged · 장치 · docker.sock 을 넣을 방법이 없음)
+#   - 데이터는 Docker 볼륨에만. /var/lib/docker 는 root 만 들어갈 수 있어, 컨테이너가 만든 setuid 파일을 다른 앱이 실행하지 못함
+#   - 포트는 127.0.0.1 에만 (Docker 가 여는 포트는 ufw 를 지나치므로)
+#   - 환경변수 · 레지스트리 비밀번호는 표준입력으로 받아 root 만 읽는 파일에
+#   /etc/rpanel/docker/<slug>/ : env · auth/config.json · unit.prev · env.prev
+
+DOCKER_DIR="${RPANEL_TEST_DOCKER_DIR:-/etc/rpanel/docker}"   # 테스트용 덮어쓰기
+UNIT_DIR="${RPANEL_TEST_UNIT_DIR:-/etc/systemd/system}"
+DOCKER_REPO=rpanel.local/app   # 릴리스 태그: rpanel.local/app:<slug>.<배포 번호>
+DOCKER_KEEP=3
+
+is_docker_app() { [[ -d "$DOCKER_DIR/$1" ]]; }
+
+docker_dir() {
+  install -d -m 0700 "$DOCKER_DIR" "$DOCKER_DIR/$1"
+  echo "$DOCKER_DIR/$1"
+}
+
+valid_image() {
+  local ref="${1:-}" name='[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*'
+  local re="^([a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?/)?$name(/$name)*(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(@sha256:[0-9a-f]{64})?\$"
+  [[ ${#ref} -le 300 && "$ref" =~ $re ]] || die "invalid image: '$ref'"
+  [[ "$ref" != rpanel.local/* ]] || die "rpanel.local 은 패널이 쓰는 이름입니다"
+}
+
+valid_volume_path() {
+  local p="${1:-}" re='^(/[A-Za-z0-9_.-]+)+$'
+  [[ ${#p} -le 200 && "$p" =~ $re && "$p/" != */../* && "$p/" != */./* ]] || die "invalid volume path: '$p'"
+  [[ "$p/" != /proc/* && "$p/" != /sys/* && "$p/" != /dev/* ]] || die "volume path not allowed: $p"
+}
+
+docker_volume_name() { echo "rpanel-$1-$(printf '%s' "$2" | sha256sum | cut -c1-12)"; }
+docker_volumes() { docker volume ls -q --filter "label=rpanel.app=$1"; }
+docker_release_tags() { docker images --format '{{.Tag}}' "$DOCKER_REPO" | { grep -E "^$1\.[0-9]+\$" || true; } | sort -t. -k2,2nr; }
+
+need_docker() { command -v docker >/dev/null || die "Docker 가 설치되어 있지 않습니다"; }
+
+docker_ensure() {
+  if ! command -v docker >/dev/null; then
+    echo "Docker 를 설치합니다 (처음 한 번)"
+    prot_apt_install docker.io
+  fi
+  systemctl enable --now docker >/dev/null 2>&1 || true
+  local v
+  v="$(docker version --format '{{.Server.Version}}' 2>/dev/null)" || die "Docker 가 실행되고 있지 않습니다: systemctl status docker"
+  echo "Docker $v"
+}
+
+docker_login() { # <slug> <registry> <user> (비밀번호 · 토큰은 표준입력)
+  local slug="$1" reg="$2" user="$3" pw dir tmp
+  [[ "$reg" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?$ ]] || die "invalid registry: '$reg'"
+  local re='^[A-Za-z0-9_][A-Za-z0-9_.@+$-]{0,127}$'
+  [[ "$user" =~ $re ]] || die "invalid registry user"
+  IFS= read -r pw || true
+  [[ -n "$pw" && ${#pw} -le 4096 ]] || die "비밀번호(토큰)를 입력하세요"
+  need_docker
+  dir="$(docker_dir "$slug")"
+  tmp="$(mktemp -d "$dir/.auth.XXXXXX")"
+  if ! printf '%s' "$pw" | docker --config "$tmp" login --username "$user" --password-stdin "$reg" >/dev/null 2>"$tmp/err"; then
+    grep -v '^WARNING' "$tmp/err" >&2 || true
+    rm -rf "$tmp"; die "$reg 로그인 실패"
+  fi
+  rm -rf "$tmp/err" "$dir/auth"; mv "$tmp" "$dir/auth"
+  echo "logged in to $reg"
+}
+
+docker_pull() { # <slug> <release> <image>
+  local slug="$1" rel="$2" ref="$3" dir existed=0 digest cfg=()
+  valid_id "$rel"; valid_image "$ref"; need_docker
+  dir="$(docker_dir "$slug")"
+  [[ -f "$dir/auth/config.json" ]] && cfg=(--config "$dir/auth")
+  docker image inspect "$ref" >/dev/null 2>&1 && existed=1
+  docker "${cfg[@]}" pull "$ref" || die "이미지를 받지 못했습니다: $ref"
+  docker tag "$ref" "$DOCKER_REPO:$slug.$rel"
+  digest="$(docker image inspect -f '{{if .RepoDigests}}{{index .RepoDigests 0}}{{else}}{{.Id}}{{end}}' "$ref")"
+  # 원래 이름은 패널이 받은 경우에만 떼어 냄 → 오래된 릴리스를 지울 때 디스크도 비워짐
+  (( existed )) || docker rmi "$ref" >/dev/null 2>&1 || true
+  echo "DIGEST ${digest##*sha256:}"
+}
+
+docker_unit() { # <slug> <release> <서버 포트> <컨테이너 포트|host> <메모리MB|0> [볼륨 경로…]
+  local slug="$1" rel="$2" port="$3" cport="$4" mem="$5" name="rpanel-app-$1" p; shift 5
+  local args="--rm --name $name --label rpanel.app=$slug --pull never --log-driver none --env-file $DOCKER_DIR/$slug/env"
+  args+=" --security-opt no-new-privileges --cap-drop NET_RAW --cap-drop MKNOD --cap-drop AUDIT_WRITE --pids-limit 4096"
+  if [[ "$cport" == host ]]; then args+=" --network host --cap-drop NET_BIND_SERVICE"
+  else args+=" --publish 127.0.0.1:$port:$cport/tcp"; fi
+  (( mem == 0 )) || args+=" --memory ${mem}m"
+  for p in "$@"; do args+=" --volume $(docker_volume_name "$slug" "$p"):$p"; done
+  cat <<EOU
+$MARK (docker app $slug) — 직접 수정하지 마세요. 패널에서 재배포 시 덮어씁니다.
+[Unit]
+Description=Rpanel docker app $slug
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStartPre=-/bin/sh -c '/usr/bin/docker rm -f $name >/dev/null 2>&1'
+ExecStart=/usr/bin/docker run $args $DOCKER_REPO:$slug.$rel
+ExecStop=-/usr/bin/docker stop -t 20 $name
+Restart=always
+RestartSec=5
+TimeoutStopSec=40
+
+[Install]
+WantedBy=multi-user.target
+EOU
+}
+
+docker_install() { # docker_unit 과 같은 인자 (환경변수는 표준입력, KEY=VALUE 한 줄씩)
+  local slug="$1" rel="$2" port="$3" cport="$4" mem="$5" p dir unit line n=0; shift 5
+  valid_id "$rel"
+  valid_int_range "$port" 1024 65535 "서버 포트"
+  [[ "$cport" == host ]] || valid_int_range "$cport" 1 65535 "컨테이너 포트"
+  valid_int_range "$mem" 0 1048576 "메모리"
+  (( mem == 0 || mem >= 32 )) || die "메모리는 32MB 이상이어야 합니다"
+  (( $# <= 10 )) || die "볼륨은 10개까지입니다"
+  for p in "$@"; do valid_volume_path "$p"; done
+  need_docker
+  dir="$(docker_dir "$slug")"
+  ( umask 077; : > "$dir/env.new" )
+  # 값 없는 KEY 는 Docker 가 서버(root)의 환경변수를 넣으므로 거부
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ -n "$line" ]] || continue
+    [[ "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || { rm -f "$dir/env.new"; die "env: bad line"; }
+    (( ++n <= 300 && ${#line} <= 16384 )) || { rm -f "$dir/env.new"; die "env: too large"; }
+    printf '%s\n' "$line" >> "$dir/env.new"
+  done
+  docker image inspect "$DOCKER_REPO:$slug.$rel" >/dev/null 2>&1 || { rm -f "$dir/env.new"; die "릴리스 #$rel 의 이미지가 이미 정리되었습니다 (최근 ${DOCKER_KEEP}개만 보관)"; }
+  for p in "$@"; do
+    docker volume create --label "rpanel.app=$slug" --label "rpanel.path=$p" "$(docker_volume_name "$slug" "$p")" >/dev/null
+  done
+  unit="$UNIT_DIR/$(unit_name "$slug")"
+  rm -f "$dir/unit.prev" "$dir/env.prev"
+  if [[ -f "$unit" && -f "$dir/env" ]]; then cp "$unit" "$dir/unit.prev"; mv "$dir/env" "$dir/env.prev"; fi
+  mv "$dir/env.new" "$dir/env"
+  docker_unit "$slug" "$rel" "$port" "$cport" "$mem" "$@" > "$dir/unit.new"
+  install -m 0644 "$dir/unit.new" "$unit"; rm -f "$dir/unit.new"
+  systemctl daemon-reload
+  systemctl enable "$(unit_name "$slug")" >/dev/null 2>&1
+  echo "installed $unit"
+}
+
+# 새 릴리스가 실패했을 때: 직전 유닛 · 환경변수로 되돌림. 직전 것이 없으면 유닛을 지움
+docker_revert() {
+  local slug="$1" dir="$DOCKER_DIR/$1" unit; unit="$UNIT_DIR/$(unit_name "$slug")"
+  if [[ -f "$dir/unit.prev" && -f "$dir/env.prev" ]]; then
+    install -m 0644 "$dir/unit.prev" "$unit"; mv "$dir/env.prev" "$dir/env"; rm -f "$dir/unit.prev"
+    systemctl daemon-reload
+    systemctl restart "$(unit_name "$slug")"
+    echo "REVERTED"
+  else
+    remove_unit "$slug"
+    echo "NONE"
+  fi
+}
+
+docker_prune() {
+  local slug="$1" cur t n=0
+  need_docker
+  cur="$({ grep -oE "$DOCKER_REPO:$slug\.[0-9]+\$" "$UNIT_DIR/$(unit_name "$slug")" 2>/dev/null || true; } | head -n1)"
+  for t in $(docker_release_tags "$slug"); do
+    (( ++n > DOCKER_KEEP )) || continue
+    [[ "$DOCKER_REPO:$t" != "$cur" ]] || continue
+    docker rmi "$DOCKER_REPO:$t" >/dev/null 2>&1 && echo "오래된 이미지 삭제: $t"
+  done
+  return 0
+}
+
+docker_purge() {
+  local slug="$1" x
+  is_docker_app "$slug" || return 0
+  if command -v docker >/dev/null; then
+    docker version >/dev/null 2>&1 || die "Docker 가 실행되고 있지 않아 컨테이너를 정리할 수 없습니다"
+    docker rm -f "rpanel-app-$slug" >/dev/null 2>&1 || true
+    for x in $(docker_volumes "$slug"); do docker volume rm "$x" >/dev/null || die "볼륨을 지우지 못했습니다: $x"; done
+    for x in $(docker_release_tags "$slug"); do docker rmi "$DOCKER_REPO:$x" >/dev/null 2>&1 || true; done
+  fi
+  rm -rf "${DOCKER_DIR:?}/$slug"
+}
+
+# 백업 파일 안 구조: data/<볼륨 이름>/… (소유자 번호 · 심볼릭 링크 그대로, 하드 링크는 풀어서)
+docker_backup() { # <slug> <출력 파일>
+  local slug="$1" out="$2" v mp rc=0 args=()
+  need_docker
+  for v in $(docker_volumes "$slug"); do
+    mp="$(docker volume inspect -f '{{.Mountpoint}}' "$v")"
+    [[ "$mp" == */"$v"/_data ]] || die "unexpected volume path: $mp"
+    args+=(-C "${mp%/"$v"/_data}" "$v/_data")
+  done
+  (( ${#args[@]} )) || die "백업할 데이터가 없습니다 — 앱 설정의 '데이터 폴더'를 정하고 배포하세요"
+  tar --numeric-owner --hard-dereference --transform 'flags=rSH;s,^\([^/]*\)/_data,data/\1,' -czf "$out.part" "${args[@]}" || rc=$?
+  # 1 = 읽는 동안 파일이 바뀜 (실행 중인 앱에서는 정상)
+  (( rc <= 1 )) || { rm -f "$out.part"; die "tar 실패"; }
+}
+
+docker_restore() { # <slug> <백업 파일>
+  local slug="$1" path="$2" list v mp unit was_active=0
+  need_docker
+  list="$(tar -tzf "$path")" || die "백업 파일을 읽지 못했습니다"
+  if grep -Ev '^data/rpanel-[a-z0-9-]+(/|$)' <<<"$list" | grep . >/dev/null; then die "아카이브에 허용되지 않은 경로가 있습니다"; fi
+  if grep -E '(^|/)\.\.(/|$)' <<<"$list" >/dev/null; then die "아카이브에 .. 경로가 있습니다"; fi
+  if tar -tvzf "$path" | grep -E '^[hbc]' >/dev/null; then die "아카이브에 하드 링크·장치 파일이 있습니다"; fi
+  unit="$(unit_name "$slug")"
+  if systemctl is-active --quiet "$unit" 2>/dev/null; then was_active=1; systemctl stop "$unit"; fi
+  for v in $(docker_volumes "$slug"); do
+    grep -E "^data/$v(/|\$)" <<<"$list" >/dev/null || continue
+    mp="$(docker volume inspect -f '{{.Mountpoint}}' "$v")"
+    [[ "$mp" == */"$v"/_data && -d "$mp" ]] || die "unexpected volume path: $mp"
+    find "$mp" -xdev -mindepth 1 -delete
+    tar -C "$mp" --numeric-owner --strip-components=2 -xzpf "$path" "data/$v"
+  done
+  if (( was_active )); then systemctl start "$unit"; fi
+}
+
 # ───────────────────────── 저장 위치 (백업 · 프로젝트) ─────────────────────────
 # 데이터를 새 위치로 옮긴 뒤 원래 경로(/var/lib/rpanel/…)에 bind mount 합니다.
 # 패널·앱·Nginx 는 계속 원래 경로를 쓰므로 다른 설정은 바뀌지 않습니다.
@@ -3197,6 +3421,15 @@ case "$cmd" in
   ssh-key-remove)       run_outside "$cmd" "$@"; ssh_key_remove "${1:-}" "${2:-}" ;;
   ssh-config)           run_outside "$cmd" "$@"; ssh_config "${1:-}" "${2:-}" "${3:-}" "${4:-}" ;;
   panel-realip-status) panel_realip_status ;;
+  docker-ensure)   docker_ensure ;;
+  docker-login)    valid_slug "${1:-}"; docker_login "$1" "${2:-}" "${3:-}" ;;
+  docker-logout)   valid_slug "${1:-}"; rm -rf "${DOCKER_DIR:?}/$1/auth"; echo "logged out" ;;
+  docker-pull)     valid_slug "${1:-}"; docker_pull "$1" "${2:-}" "${3:-}" ;;
+  docker-install)
+    valid_slug "${1:-}"; (( $# >= 5 )) || die "docker-install <slug> <release> <port> <container_port|host> <memory_mb> [path…]"
+    docker_install "$@" ;;
+  docker-revert)   valid_slug "${1:-}"; docker_revert "$1" ;;
+  docker-prune)    valid_slug "${1:-}"; docker_prune "$1" ;;
   runtime-remove)  runtime_remove "${1:-}" "${2:-}" ;;
   storage-set)     storage_set "${1:-}" "${2:-}" ;;
   term-site)        valid_slug "${1:-}"; term_site "$1" ;;
@@ -3206,6 +3439,7 @@ case "$cmd" in
     valid_slug "${1:-}"
     remove_all_crons "$1"
     remove_unit "$1"
+    docker_purge "$1"
     remove_site "$1"
     ssl_remove "$1" >/dev/null
     site_delete "$1"
@@ -3215,7 +3449,7 @@ case "$cmd" in
     echo "purged $1"
     ;;
   *)
-    die "usage: rpanel-helper prepare-app <slug> [dirs] | {install-unit|remove-unit|install-site|remove-site|purge-app} <slug> | svc {start|stop|restart} <slug> | status|journal <slug> | {install,remove,run}-cron|cron-status|cron-log <slug> <id> | db-create <db> <user> [stdin] (pw stdin) | db-{drop,password} <db> <user> | db-user-create <db> <user> <all|read> (pw stdin) | db-user-drop <db> <user> | db-user-password <db> <user> (pw stdin) | redis-user-set <user> <pattern> <rw|ro> (pw stdin) | redis-user-drop <user> | backup-db <slug> <db> <stamp> | backup-data <slug> <stamp> | restore-db <slug> <db> <file> | restore-data <slug> <file> | nginx-log <slug> access|error <lines> | site-create <slug> <user> <domain> <static|rust|python|node|java> | site-password <slug> (stdin) | site-account-create <slug> <user> <ssh|sftp> (pw stdin) | site-account-update <slug> <user> <ssh|sftp> <on|off> | site-account-password <slug> <user> (stdin) | site-account-keys <slug> <user> (stdin) | site-account-delete <slug> <user> | ssl-issue <slug> <email> <domain>... | ssl-custom|ssl-info|ssl-remove <slug> | backup-files <slug> <stamp> | restore-files <slug> <file> | backup-mongo <slug> <db> <stamp> | restore-mongo <slug> <db> <file> | runtime-install|runtime-remove <python|node|java|maven|gradle> <version> | system-log <panel|nginx|ssh|mariadb|redis> <lines> | system-events <count> | panel-domain-set <domain> <email> | panel-domain-remove | db-engine-upgrade|db-engine-downgrade <mariadb|mongodb|redis> <version> | panel-access <any|CIDR,...> | firewall-status | firewall-allow <port|a:b> <tcp|udp|any> <CIDR|any> | firewall-block <CIDR> | firewall-delete <num> [to] | firewall-enable | firewall-disable | security-scan | fail2ban-{status,disable} | fail2ban-enable <bantime> <findtime> <maxretry> <recidive 0|1> <CIDR,…|none> | fail2ban-unban <ip> | fail2ban-ban <sshd|recidive> <ip> | autoupdate-{status,run} | autoupdate-set <on|off> <security|all> <reboot 0|1> <HH:MM> <remove 0|1> | autoupdate-log <lines> | av-{status,install,cancel,update-db} | av-scan <all|slug> [panel|schedule] [quick 1|0] | av-schedule <off|daily|weekly> [HH:MM] | av-quarantine <n> <path> | av-restore|av-delete <id> | panel-realip <IP|CIDR|none> | panel-realip-status | server-reboot [secs] | server-reboot-{cancel,status} | panel-update-{start,status} | panel-update-log <lines> | tls-check <domain> [ip|none] | ssh-{port,status} | ssh-keys <user> | ssh-key-add <user> <key> | ssh-key-remove <user> <SHA256:…> | ssh-config <port> <password yes|no> <root prohibit-password|no|yes> <sites_password 1|0> | storage-set <backups|projects> <path|default> | term-site <slug> | term-root <panel-user-id> | term-root-status"
+    die "usage: rpanel-helper prepare-app <slug> [dirs] | {install-unit|remove-unit|install-site|remove-site|purge-app} <slug> | svc {start|stop|restart} <slug> | status|journal <slug> | {install,remove,run}-cron|cron-status|cron-log <slug> <id> | db-create <db> <user> [stdin] (pw stdin) | db-{drop,password} <db> <user> | db-user-create <db> <user> <all|read> (pw stdin) | db-user-drop <db> <user> | db-user-password <db> <user> (pw stdin) | redis-user-set <user> <pattern> <rw|ro> (pw stdin) | redis-user-drop <user> | backup-db <slug> <db> <stamp> | backup-data <slug> <stamp> | restore-db <slug> <db> <file> | restore-data <slug> <file> | nginx-log <slug> access|error <lines> | site-create <slug> <user> <domain> <static|rust|python|node|java> | site-password <slug> (stdin) | site-account-create <slug> <user> <ssh|sftp> (pw stdin) | site-account-update <slug> <user> <ssh|sftp> <on|off> | site-account-password <slug> <user> (stdin) | site-account-keys <slug> <user> (stdin) | site-account-delete <slug> <user> | ssl-issue <slug> <email> <domain>... | ssl-custom|ssl-info|ssl-remove <slug> | backup-files <slug> <stamp> | restore-files <slug> <file> | backup-mongo <slug> <db> <stamp> | restore-mongo <slug> <db> <file> | runtime-install|runtime-remove <python|node|java|maven|gradle> <version> | docker-ensure | docker-login <slug> <registry> <user> (pw stdin) | docker-{logout,revert,prune} <slug> | docker-pull <slug> <release> <image> | docker-install <slug> <release> <port> <container_port|host> <memory_mb> [path…] (env stdin) | system-log <panel|nginx|ssh|mariadb|redis> <lines> | system-events <count> | panel-domain-set <domain> <email> | panel-domain-remove | db-engine-upgrade|db-engine-downgrade <mariadb|mongodb|redis> <version> | panel-access <any|CIDR,...> | firewall-status | firewall-allow <port|a:b> <tcp|udp|any> <CIDR|any> | firewall-block <CIDR> | firewall-delete <num> [to] | firewall-enable | firewall-disable | security-scan | fail2ban-{status,disable} | fail2ban-enable <bantime> <findtime> <maxretry> <recidive 0|1> <CIDR,…|none> | fail2ban-unban <ip> | fail2ban-ban <sshd|recidive> <ip> | autoupdate-{status,run} | autoupdate-set <on|off> <security|all> <reboot 0|1> <HH:MM> <remove 0|1> | autoupdate-log <lines> | av-{status,install,cancel,update-db} | av-scan <all|slug> [panel|schedule] [quick 1|0] | av-schedule <off|daily|weekly> [HH:MM] | av-quarantine <n> <path> | av-restore|av-delete <id> | panel-realip <IP|CIDR|none> | panel-realip-status | server-reboot [secs] | server-reboot-{cancel,status} | panel-update-{start,status} | panel-update-log <lines> | tls-check <domain> [ip|none] | ssh-{port,status} | ssh-keys <user> | ssh-key-add <user> <key> | ssh-key-remove <user> <SHA256:…> | ssh-config <port> <password yes|no> <root prohibit-password|no|yes> <sites_password 1|0> | storage-set <backups|projects> <path|default> | term-site <slug> | term-root <panel-user-id> | term-root-status"
     ;;
 esac
 }

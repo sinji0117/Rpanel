@@ -64,13 +64,25 @@ pub struct AppInput {
     /// 1024 미만 포트 허용 (메일 서버 등 서비스 앱만)
     #[serde(default)]
     pub low_ports: Option<bool>,
+    // ── Docker 이미지 앱 ──
+    #[serde(default)]
+    pub image: Option<String>,
+    #[serde(default)]
+    pub container_port: Option<u32>,
+    #[serde(default)]
+    pub docker_host_network: bool,
+    #[serde(default)]
+    pub docker_volumes: Option<String>,
+    #[serde(default)]
+    pub docker_memory_mb: Option<u32>,
 }
 
 /// 검증·정규화된 입력
 #[derive(Debug)]
 struct Clean {
     name: String,
-    git_url: String,
+    docker: DockerClean,
+    git_url: Option<String>,
     git_branch: String,
     root_dir: String,
     build_cmd: Option<String>,
@@ -84,6 +96,43 @@ struct Clean {
     health_path: String,
 }
 
+/// Docker 앱 설정 (다른 종류는 모두 기본값)
+#[derive(Debug, Default)]
+struct DockerClean {
+    image: Option<String>,
+    container_port: Option<u32>,
+    host_network: bool,
+    volumes: String,
+    memory_mb: u32,
+}
+
+fn clean_docker(input: &AppInput) -> AppResult<DockerClean> {
+    let bad = AppError::BadRequest;
+    let image = opt(&input.image).ok_or_else(|| AppError::bad("이미지 이름을 입력하세요"))?;
+    validate::image(&image).map_err(bad)?;
+    let host_network = input.docker_host_network;
+    let container_port = match (host_network, input.container_port) {
+        (true, _) => None,
+        (false, Some(p)) if (1..=65535).contains(&p) => Some(p),
+        _ => return Err(AppError::bad("컨테이너 포트는 1~65535 이어야 합니다")),
+    };
+    let volumes =
+        validate::volume_paths(input.docker_volumes.as_deref().unwrap_or("")).map_err(bad)?;
+    let memory_mb = input.docker_memory_mb.unwrap_or(0);
+    if memory_mb != 0 && !(32..=1_048_576).contains(&memory_mb) {
+        return Err(AppError::bad(
+            "메모리 제한은 32MB 이상이어야 합니다 (0 = 제한 없음)",
+        ));
+    }
+    Ok(DockerClean {
+        image: Some(image),
+        container_port,
+        host_network,
+        volumes,
+        memory_mb,
+    })
+}
+
 fn opt(s: &Option<String>) -> Option<String> {
     s.as_ref()
         .map(|v| v.trim().to_string())
@@ -93,8 +142,13 @@ fn opt(s: &Option<String>) -> Option<String> {
 fn clean(input: &AppInput, kind: AppKind) -> AppResult<Clean> {
     let bad = AppError::BadRequest;
     validate::name(&input.name).map_err(bad)?;
-    let git_url = input.git_url.as_deref().unwrap_or("").trim().to_string();
-    validate::git_url(&git_url).map_err(bad)?;
+    let (docker, git_url) = if kind == AppKind::Docker {
+        (clean_docker(input)?, None)
+    } else {
+        let url = input.git_url.as_deref().unwrap_or("").trim().to_string();
+        validate::git_url(&url).map_err(bad)?;
+        (DockerClean::default(), Some(url))
+    };
     let git_branch = opt(&input.git_branch).unwrap_or_else(|| "main".into());
     validate::branch(&git_branch).map_err(bad)?;
     let root_dir = opt(&input.root_dir)
@@ -154,10 +208,18 @@ fn clean(input: &AppInput, kind: AppKind) -> AppResult<Clean> {
         }
         _ => None,
     };
-    let health_path = opt(&input.health_path).unwrap_or_else(|| "/".into());
-    validate::url_path(&health_path).map_err(bad)?;
+    // Docker: 비워 두면 HTTP 대신 컨테이너가 실행 중인지만 확인 (봇 · 작업 프로그램)
+    let health_path = match &input.health_path {
+        Some(p) if kind == AppKind::Docker && p.trim().is_empty() => String::new(),
+        p => {
+            let p = opt(p).unwrap_or_else(|| "/".into());
+            validate::url_path(&p).map_err(bad)?;
+            p
+        }
+    };
     Ok(Clean {
         name: input.name.trim().to_string(),
+        docker,
         git_url,
         git_branch,
         root_dir,
@@ -180,6 +242,11 @@ fn clean(input: &AppInput, kind: AppKind) -> AppResult<Clean> {
         api_proxy_port,
         health_path,
     })
+}
+
+/// systemd 가 직접 실행하는 앱만 (Docker 는 컨테이너 안에서 이미 낮은 포트를 쓸 수 있음)
+fn low_ports_allowed(kind: AppKind) -> bool {
+    kind.is_service() && kind != AppKind::Docker
 }
 
 pub async fn fetch(state: &AppState, id: u64) -> AppResult<App> {
@@ -298,11 +365,16 @@ pub async fn create(
         .filter(|k| {
             matches!(
                 k,
-                AppKind::Rust | AppKind::Python | AppKind::Node | AppKind::Java | AppKind::Static
+                AppKind::Rust
+                    | AppKind::Python
+                    | AppKind::Node
+                    | AppKind::Java
+                    | AppKind::Static
+                    | AppKind::Docker
             )
         })
         .ok_or_else(|| {
-            AppError::bad("Git 앱의 kind 는 rust / python / node / java / static 중 하나입니다 (업로드형 사이트·프록시는 사이트 만들기에서)")
+            AppError::bad("앱의 kind 는 rust / python / node / java / static / docker 중 하나입니다 (업로드형 사이트·프록시는 사이트 만들기에서)")
         })?;
     let c = clean(&input, kind)?;
     let slug = match opt(&input.slug) {
@@ -338,8 +410,9 @@ pub async fn create(
         let port = if kind.is_service() { Some(allocate_port(&state).await?) } else { None };
         let res = sqlx::query(
             "INSERT INTO apps (project_id, name, slug, kind, git_url, git_branch, root_dir, build_cmd, start_cmd, binary_name, \
-             output_dir, port, api_proxy_port, domains, health_path, webhook_token, frontend_dir, app_role, low_ports) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             output_dir, port, api_proxy_port, domains, health_path, webhook_token, frontend_dir, app_role, low_ports, \
+             source, image, container_port, docker_host_network, docker_volumes, docker_memory_mb) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(project_id)
         .bind(&c.name)
@@ -359,7 +432,13 @@ pub async fn create(
         .bind(random_token(24))
         .bind(&c.frontend_dir)
         .bind(&c.app_role)
-        .bind(kind.is_service() && input.low_ports.unwrap_or(false))
+        .bind(low_ports_allowed(kind) && input.low_ports.unwrap_or(false))
+        .bind(if kind == AppKind::Docker { Source::Image } else { Source::Git }.as_str())
+        .bind(&c.docker.image)
+        .bind(c.docker.container_port)
+        .bind(c.docker.host_network)
+        .bind(&c.docker.volumes)
+        .bind(c.docker.memory_mb)
         .execute(&state.db)
         .await
         .map_err(|e| {
@@ -392,15 +471,16 @@ pub async fn update(
             return Err(AppError::bad("앱 종류(kind)는 생성 후 바꿀 수 없습니다"));
         }
     }
-    if app.source() != Source::Git {
+    if !matches!(app.source(), Source::Git | Source::Image) {
         return update_site(state, user, ip, app, input).await;
     }
     let c = clean(&input, app.kind())?;
     check_domain_conflicts(&state, &c.domains, Some(id)).await?;
-    let low_ports = app.kind().is_service() && input.low_ports.unwrap_or(app.low_ports);
+    let low_ports = low_ports_allowed(app.kind()) && input.low_ports.unwrap_or(app.low_ports);
     sqlx::query(
         "UPDATE apps SET name = ?, git_url = ?, git_branch = ?, root_dir = ?, build_cmd = ?, start_cmd = ?, binary_name = ?, \
-         output_dir = ?, api_proxy_port = ?, domains = ?, health_path = ?, frontend_dir = ?, app_role = ?, low_ports = ? WHERE id = ?",
+         output_dir = ?, api_proxy_port = ?, domains = ?, health_path = ?, frontend_dir = ?, app_role = ?, low_ports = ?, \
+         image = ?, container_port = ?, docker_host_network = ?, docker_volumes = ?, docker_memory_mb = ? WHERE id = ?",
     )
     .bind(&c.name)
     .bind(&c.git_url)
@@ -416,6 +496,11 @@ pub async fn update(
     .bind(&c.frontend_dir)
     .bind(&c.app_role)
     .bind(low_ports)
+    .bind(&c.docker.image)
+    .bind(c.docker.container_port)
+    .bind(c.docker.host_network)
+    .bind(&c.docker.volumes)
+    .bind(c.docker.memory_mb)
     .bind(id)
     .execute(&state.db)
     .await?;
@@ -822,6 +907,87 @@ pub async fn create_deploy_key(
     Ok(Json(json!({ "public_key": pk })))
 }
 
+// ───────────── Docker 레지스트리 로그인 (비공개 이미지) ─────────────
+
+#[derive(Deserialize)]
+pub struct RegistryInput {
+    pub username: String,
+    pub password: String,
+}
+
+async fn fetch_docker(state: &AppState, id: u64) -> AppResult<App> {
+    let app = fetch(state, id).await?;
+    if app.kind() != AppKind::Docker {
+        return Err(AppError::bad("Docker 앱이 아닙니다"));
+    }
+    Ok(app)
+}
+
+/// 이미지가 있는 레지스트리에 로그인. 비밀번호는 패널에 저장하지 않고 helper 에 표준입력으로만 넘김
+pub async fn registry_login(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ClientIp(ip): ClientIp,
+    Path(id): Path<u64>,
+    Json(input): Json<RegistryInput>,
+) -> AppResult<Json<App>> {
+    user.require_admin()?;
+    let app = fetch_docker(&state, id).await?;
+    let name = input.username.trim();
+    validate::registry_user(name).map_err(AppError::BadRequest)?;
+    let pw = input.password.trim();
+    if pw.is_empty() || pw.len() > 4096 || pw.chars().any(char::is_control) {
+        return Err(AppError::bad("비밀번호(토큰)를 확인하세요"));
+    }
+    let registry = crate::deploy::docker::registry_of(app.image());
+    let log = LogSink::capture();
+    // 첫 배포 전에 로그인할 수도 있음
+    helper::call_stream(&state, &["docker-ensure"], &log, 900)
+        .await
+        .map_err(|e| AppError::BadRequest(format!("{e:#}")))?;
+    helper::call_stdin(
+        &state,
+        &["docker-login", &app.slug, registry, name],
+        pw,
+        &log,
+    )
+    .await
+    .map_err(|e| AppError::BadRequest(format!("{e:#}")))?;
+    set_registry(&state, id, Some(format!("{registry} {name}"))).await?;
+    audit::log(
+        &state,
+        Some(user.id),
+        "app.registry_login",
+        &format!("{} {registry}", app.slug),
+        &ip,
+    )
+    .await;
+    Ok(Json(fetch(&state, id).await?))
+}
+
+pub async fn registry_logout(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ClientIp(ip): ClientIp,
+    Path(id): Path<u64>,
+) -> AppResult<Json<App>> {
+    user.require_admin()?;
+    let app = fetch_docker(&state, id).await?;
+    helper::call(&state, &["docker-logout", &app.slug], &LogSink::capture()).await?;
+    set_registry(&state, id, None).await?;
+    audit::log(&state, Some(user.id), "app.registry_logout", &app.slug, &ip).await;
+    Ok(Json(fetch(&state, id).await?))
+}
+
+async fn set_registry(state: &AppState, id: u64, v: Option<String>) -> AppResult<()> {
+    sqlx::query("UPDATE apps SET registry_login = ? WHERE id = ?")
+        .bind(v)
+        .bind(id)
+        .execute(&state.db)
+        .await?;
+    Ok(())
+}
+
 // ───────────── Webhook ─────────────
 
 pub async fn get_webhook(
@@ -876,6 +1042,11 @@ mod tests {
             proxy_target: None,
             client_max_body_mb: None,
             low_ports: None,
+            image: None,
+            container_port: None,
+            docker_host_network: false,
+            docker_volumes: None,
+            docker_memory_mb: None,
             frontend_dir: None,
             app_role: None,
         }

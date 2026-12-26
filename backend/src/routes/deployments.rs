@@ -13,7 +13,7 @@ use crate::{
     auth::{AuthUser, ClientIp},
     deploy::runner,
     error::{AppError, AppResult},
-    models::{Deployment, APP_COLUMNS, DEPLOY_COLUMNS},
+    models::{AppKind, Deployment, APP_COLUMNS, DEPLOY_COLUMNS},
     routes::apps,
     state::AppState,
 };
@@ -356,7 +356,9 @@ pub async fn webhook(
     // GitHub 이 웹훅을 만들 때 보내는 ping, push 가 아닌 이벤트는 배포하지 않음
     match headers.get("x-github-event").and_then(|v| v.to_str().ok()) {
         Some("ping") => return Ok((StatusCode::OK, Json(json!({ "pong": true })))),
-        Some(ev) if ev != "push" => {
+        // Docker 앱은 코드를 올렸을 때가 아니라 이미지가 올라갔을 때(GitHub Packages)
+        Some("package" | "registry_package") if app.kind() == AppKind::Docker => {}
+        Some(ev) if ev != "push" || app.kind() == AppKind::Docker => {
             return Ok((
                 StatusCode::OK,
                 Json(json!({ "skipped": true, "reason": format!("event {ev}") })),
@@ -365,7 +367,8 @@ pub async fn webhook(
         _ => {}
     }
     if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&body) {
-        if let Some(r) = v.get("ref").and_then(|r| r.as_str()) {
+        let git_ref = v.get("ref").and_then(|r| r.as_str());
+        if let Some(r) = git_ref.filter(|_| app.kind() != AppKind::Docker) {
             let branch = r.strip_prefix("refs/heads/").unwrap_or(r);
             if branch != app.git_branch {
                 return Ok((

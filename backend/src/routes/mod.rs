@@ -170,6 +170,10 @@ pub fn router(state: AppState) -> Router {
             "/apps/{id}/webhook",
             get(apps::get_webhook).post(apps::rotate_webhook),
         )
+        .route(
+            "/apps/{id}/registry",
+            put(apps::registry_login).delete(apps::registry_logout),
+        )
         // DB · Redis
         .route(
             "/databases",

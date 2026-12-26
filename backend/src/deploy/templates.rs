@@ -462,7 +462,7 @@ fn site_body(i: &SiteInput, https: bool) -> String {
     let sec = security_headers(app, https, "        ");
     let mut s = String::new();
     match (app.kind(), app.source()) {
-        (AppKind::Rust | AppKind::Python | AppKind::Node | AppKind::Java, _) => {
+        (AppKind::Rust | AppKind::Python | AppKind::Node | AppKind::Java | AppKind::Docker, _) => {
             let port = app.port.unwrap_or(0);
             s.push_str(&format!(
                 "
@@ -669,6 +669,12 @@ mod tests {
             csp_mode: "off".into(),
             csp_policy: None,
             low_ports: false,
+            image: None,
+            container_port: None,
+            docker_host_network: false,
+            docker_volumes: String::new(),
+            docker_memory_mb: 0,
+            registry_login: None,
             created_at: Utc::now(),
             updated_at: Utc::now(),
         }

@@ -28,6 +28,7 @@ export const KINDS = [
   { id: 'node', label: 'Node.js', desc: 'npm ci → npm run build → systemd 서비스 (Express·Next.js 등)' },
   { id: 'java', label: 'Java', desc: 'Maven·Gradle 로 jar 빌드 → systemd 서비스 (Spring Boot 등)' },
   { id: 'static', label: 'Static', desc: 'npm run build → Nginx 정적 (React·Vite)' },
+  { id: 'docker', label: 'Docker', desc: '이미지를 받아 컨테이너로 실행 (Docker Hub · GHCR 등)' },
 ]
 
 /** https://github.com/owner/repo(.git) → git@github.com:owner/repo.git (변환할 수 없으면 null) */
@@ -63,6 +64,11 @@ export function emptyApp() {
     api_proxy_port: '',
     health_path: '/',
     low_ports: false,
+    image: '',
+    container_port: '',
+    docker_host_network: false,
+    docker_volumes: '',
+    docker_memory_mb: 0,
   }
 }
 
@@ -70,7 +76,10 @@ export function emptyApp() {
 export function toPayload(v) {
   const out = { ...v }
   delete out.role
-  out.api_proxy_port = v.api_proxy_port === '' || v.api_proxy_port == null ? null : Number(v.api_proxy_port)
+  const num = (x) => (x === '' || x == null ? null : Number(x))
+  out.api_proxy_port = num(v.api_proxy_port)
+  out.container_port = num(v.container_port)
+  out.docker_memory_mb = num(v.docker_memory_mb)
   for (const k of ['slug', 'root_dir', 'build_cmd', 'start_cmd', 'binary_name', 'frontend_dir']) {
     if (typeof out[k] === 'string' && !out[k].trim()) out[k] = null
   }
@@ -117,6 +126,7 @@ export default function AppForm({ initial, mode = 'create', onSubmit, submitting
     })
   }
   const isService = v.kind !== 'static'
+  const isDocker = v.kind === 'docker'
 
   return (
     <form
@@ -157,7 +167,7 @@ export default function AppForm({ initial, mode = 'create', onSubmit, submitting
           </div>
           {role === 'back' ? (
             <div>
-              <span className="label">{t('언어')}</span>
+              <span className="label">{t('앱 종류')}</span>
               <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t('앱 종류')}>
                 {KINDS.filter((k) => k.id !== 'static').map((k) => (
                   <button
@@ -222,42 +232,48 @@ export default function AppForm({ initial, mode = 'create', onSubmit, submitting
         </Field>
       </div>
 
-      <Field
-        label={t('Git 저장소')}
-        htmlFor="app-git"
-        hint={t(
-          '공개 저장소는 https 주소 그대로 됩니다. 비공개 저장소는 SSH 주소(git@github.com:계정/저장소.git)를 넣고, 만든 뒤 Git · 웹훅 탭의 Deploy key 를 저장소에 등록하세요.',
-        )}
-      >
-        <input id="app-git" className="input font-mono" required value={v.git_url} onChange={set('git_url')} placeholder="git@github.com:me/app.git" />
-        {sshUrl(v.git_url) && (
-          <p className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-warn">
-            {t('비공개 저장소라면 SSH 주소를 써야 합니다.')}
-            <button type="button" className="btn-ghost px-2 py-0.5 text-xs" onClick={() => setV((s) => ({ ...s, git_url: sshUrl(s.git_url) }))}>
-              {t('{url} 로 바꾸기', { url: sshUrl(v.git_url) })}
-            </button>
-          </p>
-        )}
-      </Field>
+      {isDocker ? (
+        <DockerFields v={v} set={set} setV={setV} />
+      ) : (
+        <>
+          <Field
+            label={t('Git 저장소')}
+            htmlFor="app-git"
+            hint={t(
+              '공개 저장소는 https 주소 그대로 됩니다. 비공개 저장소는 SSH 주소(git@github.com:계정/저장소.git)를 넣고, 만든 뒤 Git · 웹훅 탭의 Deploy key 를 저장소에 등록하세요.',
+            )}
+          >
+            <input id="app-git" className="input font-mono" required value={v.git_url} onChange={set('git_url')} placeholder="git@github.com:me/app.git" />
+            {sshUrl(v.git_url) && (
+              <p className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-warn">
+                {t('비공개 저장소라면 SSH 주소를 써야 합니다.')}
+                <button type="button" className="btn-ghost px-2 py-0.5 text-xs" onClick={() => setV((s) => ({ ...s, git_url: sshUrl(s.git_url) }))}>
+                  {t('{url} 로 바꾸기', { url: sshUrl(v.git_url) })}
+                </button>
+              </p>
+            )}
+          </Field>
 
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field label={t('브랜치')} htmlFor="app-branch">
-          <input id="app-branch" className="input font-mono" value={v.git_branch} onChange={set('git_branch')} />
-        </Field>
-        <Field label={t('루트 디렉토리')} htmlFor="app-root" hint={t('모노레포면 하위 폴더 (예: frontend)')}>
-          <input id="app-root" className="input font-mono" value={v.root_dir ?? ''} onChange={set('root_dir')} placeholder={t('(저장소 루트)')} />
-        </Field>
-      </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label={t('브랜치')} htmlFor="app-branch">
+              <input id="app-branch" className="input font-mono" value={v.git_branch} onChange={set('git_branch')} />
+            </Field>
+            <Field label={t('루트 디렉토리')} htmlFor="app-root" hint={t('모노레포면 하위 폴더 (예: frontend)')}>
+              <input id="app-root" className="input font-mono" value={v.root_dir ?? ''} onChange={set('root_dir')} placeholder={t('(저장소 루트)')} />
+            </Field>
+          </div>
 
-      <Field label={t('빌드 명령')} htmlFor="app-build">
-        <input
-          id="app-build"
-          className="input font-mono"
-          value={v.build_cmd ?? ''}
-          onChange={set('build_cmd')}
-          placeholder={BUILD_PLACEHOLDER[v.kind] && t(BUILD_PLACEHOLDER[v.kind])}
-        />
-      </Field>
+          <Field label={t('빌드 명령')} htmlFor="app-build">
+            <input
+              id="app-build"
+              className="input font-mono"
+              value={v.build_cmd ?? ''}
+              onChange={set('build_cmd')}
+              placeholder={BUILD_PLACEHOLDER[v.kind] && t(BUILD_PLACEHOLDER[v.kind])}
+            />
+          </Field>
+        </>
+      )}
 
       {v.kind === 'rust' && (
         <Field label={t('바이너리 이름')} htmlFor="app-bin" hint={t('target/release/<이름> — Cargo.toml의 package name (비우면 slug)')}>
@@ -274,7 +290,7 @@ export default function AppForm({ initial, mode = 'create', onSubmit, submitting
           <input id="app-start" className="input font-mono" value={v.start_cmd ?? ''} onChange={set('start_cmd')} placeholder={START_PLACEHOLDER[v.kind]} />
         </Field>
       )}
-      {isServiceKind(v.kind) && (
+      {isServiceKind(v.kind) && !isDocker && (
         <div className="rounded-lg border border-ink-700 p-4">
           <p className="text-sm font-medium">{t('프런트엔드 (npm 빌드, 선택)')}</p>
           <p className="mt-1 text-xs text-ink-400">
@@ -348,13 +364,13 @@ export default function AppForm({ initial, mode = 'create', onSubmit, submitting
           />
         </Field>
         {isService && (
-          <Field label={t('헬스체크 경로')} htmlFor="app-health">
+          <Field label={t('헬스체크 경로')} htmlFor="app-health" hint={isDocker ? t('비우면 웹 응답 대신 계속 실행 중인지만 확인합니다') : undefined}>
             <input id="app-health" className="input font-mono" value={v.health_path} onChange={set('health_path')} />
           </Field>
         )}
       </div>
 
-      {isService && (
+      {isService && !isDocker && (
         <label className="flex items-start gap-2 text-sm">
           <input
             type="checkbox"
@@ -375,6 +391,47 @@ export default function AppForm({ initial, mode = 'create', onSubmit, submitting
         </button>
       </div>
     </form>
+  )
+}
+
+/** Docker 이미지 앱에만 있는 칸 */
+function DockerFields({ v, set, setV }) {
+  return (
+    <>
+      <Field
+        label={t('이미지')}
+        htmlFor="app-image"
+        hint={t('비공개 이미지는 만든 뒤 레지스트리 · 웹훅 탭에서 로그인하세요. 서버에 Docker 가 없으면 첫 배포 때 자동으로 설치합니다.')}
+      >
+        <input id="app-image" className="input font-mono" required value={v.image} onChange={set('image')} placeholder="ghcr.io/me/app:latest" />
+      </Field>
+      <label className="flex items-start gap-2 text-sm">
+        <input type="checkbox" className="mt-1" checked={!!v.docker_host_network} onChange={(e) => setV((s) => ({ ...s, docker_host_network: e.target.checked }))} />
+        <span>
+          {t('서버의 DB · Redis 에 접속 (서버 네트워크 사용)')}
+          <span className="mt-1 block text-xs text-ink-400">
+            {t('데이터베이스 탭의 주소(127.0.0.1)를 그대로 쓸 수 있습니다. 대신 프로그램이 PORT 환경변수의 포트로 열어야 합니다.')}
+          </span>
+        </span>
+      </label>
+      <div className="grid gap-4 sm:grid-cols-2">
+        {!v.docker_host_network && (
+          <Field label={t('컨테이너 포트')} htmlFor="app-cport" hint={t('이미지 안의 프로그램이 여는 포트 (이미지 설명의 EXPOSE)')}>
+            <input id="app-cport" type="number" min="1" max="65535" required className="input font-mono" value={v.container_port} onChange={set('container_port')} placeholder="80" />
+          </Field>
+        )}
+        <Field label={t('메모리 제한 (MB)')} htmlFor="app-mem" hint={t('0 이면 제한하지 않습니다')}>
+          <input id="app-mem" type="number" min="0" className="input font-mono" value={v.docker_memory_mb} onChange={set('docker_memory_mb')} />
+        </Field>
+      </div>
+      <Field
+        label={t('데이터 폴더')}
+        htmlFor="app-volumes"
+        hint={t('다시 배포해도 남겨 둘 컨테이너 안의 폴더 (공백으로 구분). 여기 없는 폴더에 저장한 파일은 배포 · 재시작할 때 사라집니다.')}
+      >
+        <input id="app-volumes" className="input font-mono" value={v.docker_volumes} onChange={set('docker_volumes')} placeholder="/data /app/uploads" />
+      </Field>
+    </>
   )
 }
 

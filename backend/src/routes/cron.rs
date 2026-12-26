@@ -20,7 +20,7 @@ use crate::{
         templates::{self, AppPaths},
     },
     error::{AppError, AppResult},
-    models::{App, CronJob, CRON_COLUMNS},
+    models::{App, AppKind, CronJob, CRON_COLUMNS},
     routes::apps,
     state::AppState,
     validate,
@@ -145,7 +145,7 @@ fn yes() -> bool {
 }
 
 async fn check_input(state: &AppState, app: &App, i: &CronInput) -> AppResult<Option<String>> {
-    if !app.kind().is_service() && app.site_user.is_none() {
+    if app.kind() == AppKind::Docker || (!app.kind().is_service() && app.site_user.is_none()) {
         return Err(AppError::bad(
             "크론은 Rust·Python 앱과 파일 사이트에서 쓸 수 있습니다",
         ));

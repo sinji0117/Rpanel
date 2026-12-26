@@ -180,6 +180,13 @@ EOF
 fi
 
 # ───────────── 4. (전부 삭제) 데이터 ─────────────
+if command -v docker >/dev/null && [[ -d /etc/rpanel/docker ]]; then
+  say "Docker 앱의 컨테이너·데이터·이미지 삭제"
+  docker ps -aq --filter label=rpanel.app | xargs -r docker rm -f >/dev/null 2>&1 || true
+  docker volume ls -q --filter label=rpanel.app | xargs -r docker volume rm >/dev/null 2>&1 || true
+  docker images --format '{{.Repository}}:{{.Tag}}' rpanel.local/app | xargs -r docker rmi >/dev/null 2>&1 || true
+  info "Docker 프로그램은 남겨 둡니다 (지우려면: sudo apt remove docker.io)"
+fi
 say "데이터베이스·계정·Redis 삭제"
 systemctl start mariadb >/dev/null 2>&1 || true
 DB_NAME="$(sed -nE 's#^DATABASE_URL=.*/([^/?]+)(\?.*)?$#\1#p' "$ENVF" 2>/dev/null || true)"

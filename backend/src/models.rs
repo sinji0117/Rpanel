@@ -47,6 +47,8 @@ pub enum AppKind {
     Java,
     Static,
     Proxy,
+    /// 레지스트리에서 받은 Docker 이미지
+    Docker,
 }
 
 impl AppKind {
@@ -58,6 +60,7 @@ impl AppKind {
             AppKind::Java => "java",
             AppKind::Static => "static",
             AppKind::Proxy => "proxy",
+            AppKind::Docker => "docker",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
@@ -68,6 +71,7 @@ impl AppKind {
             "java" => Some(Self::Java),
             "static" => Some(Self::Static),
             "proxy" => Some(Self::Proxy),
+            "docker" => Some(Self::Docker),
             _ => None,
         }
     }
@@ -75,7 +79,7 @@ impl AppKind {
     pub fn is_service(&self) -> bool {
         matches!(
             self,
-            AppKind::Rust | AppKind::Python | AppKind::Node | AppKind::Java
+            AppKind::Rust | AppKind::Python | AppKind::Node | AppKind::Java | AppKind::Docker
         )
     }
 
@@ -102,6 +106,8 @@ pub enum Source {
     Files,
     /// 파일 없음 (리버스 프록시)
     None,
+    /// Docker 이미지
+    Image,
 }
 
 impl Source {
@@ -110,6 +116,7 @@ impl Source {
             Source::Git => "git",
             Source::Files => "files",
             Source::None => "none",
+            Source::Image => "image",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
@@ -117,6 +124,7 @@ impl Source {
             "git" => Some(Self::Git),
             "files" => Some(Self::Files),
             "none" => Some(Self::None),
+            "image" => Some(Self::Image),
             _ => None,
         }
     }
@@ -173,6 +181,18 @@ pub struct App {
     pub csp_policy: Option<String>,
     /// 1024 미만 포트를 직접 열 수 있음 (메일 서버 등, CAP_NET_BIND_SERVICE 만 부여)
     pub low_ports: bool,
+    /// Docker 앱의 이미지 (예: ghcr.io/me/app:latest)
+    pub image: Option<String>,
+    /// 컨테이너 안에서 여는 포트
+    pub container_port: Option<u32>,
+    /// 서버 네트워크로 실행 (127.0.0.1 의 DB·Redis 접속)
+    pub docker_host_network: bool,
+    /// 남겨 둘 컨테이너 폴더 (공백 구분)
+    pub docker_volumes: String,
+    /// 메모리 제한 MB (0 = 없음)
+    pub docker_memory_mb: u32,
+    /// 로그인한 "레지스트리 계정" (비밀번호는 저장하지 않음)
+    pub registry_login: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -186,6 +206,9 @@ impl App {
     }
     pub fn git_url(&self) -> &str {
         self.git_url.as_deref().unwrap_or("")
+    }
+    pub fn image(&self) -> &str {
+        self.image.as_deref().unwrap_or("")
     }
     /// Nginx 가 서비스하는 디렉토리 (파일 기반 사이트)
     pub fn document_root(&self) -> Option<String> {
@@ -237,7 +260,7 @@ pub struct AuditLog {
 pub const APP_COLUMNS: &str = "id, project_id, name, slug, kind, git_url, git_branch, root_dir, build_cmd, start_cmd, \
      binary_name, output_dir, port, api_proxy_port, domains, health_path, status, current_commit, current_release, webhook_token, redis_db, backup_schedule, backup_keep, backup_last_scheduled, source, site_user, site_root, web_root, \
      proxy_target, ssl_mode, force_https, client_max_body_mb, runtime_version, frontend_dir, app_role, \
-     csp_mode, csp_policy, low_ports, created_at, updated_at";
+     csp_mode, csp_policy, low_ports, image, container_port, docker_host_network, docker_volumes, docker_memory_mb, registry_login, created_at, updated_at";
 
 pub const DEPLOY_COLUMNS: &str =
     "id, app_id, status, triggered_by, commit_sha, error, started_at, finished_at, created_at";

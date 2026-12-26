@@ -168,6 +168,11 @@ export function DatabaseTab({ app, onChanged }) {
 
   return (
     <div className="space-y-4">
+      {app.kind === 'docker' && !app.docker_host_network && (
+        <p className="rounded-lg border border-warn/40 bg-warn/10 px-4 py-3 text-sm" data-testid="docker-db-warning">
+          {t('지금 설정으로는 컨테이너에서 서버의 DB · Redis(127.0.0.1)에 접속할 수 없습니다. 설정 탭에서 “서버의 DB · Redis 에 접속”을 켜고 다시 배포하세요.')}
+        </p>
+      )}
       <PasswordChangeModal
         target={pwFor}
         onClose={() => setPwFor(null)}

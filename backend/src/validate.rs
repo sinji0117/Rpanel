@@ -11,6 +11,16 @@ static DOMAIN: Lazy<Regex> =
 static ENV_KEY: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$").unwrap());
 static BRANCH: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$").unwrap());
+static IMAGE: Lazy<Regex> = Lazy::new(|| {
+    let name = r"[a-z0-9]+(?:(?:\.|_|__|-+)[a-z0-9]+)*";
+    Regex::new(&format!(
+        r"^(?:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{{1,5}})?/)?{name}(?:/{name})*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{{0,127}})?(?:@sha256:[0-9a-f]{{64}})?$"
+    ))
+    .unwrap()
+});
+static VOLUME_PATH: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(?:/[A-Za-z0-9_.-]+)+$").unwrap());
+static REGISTRY_USER: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"^[A-Za-z0-9_][A-Za-z0-9_.@+$-]{0,127}$").unwrap());
 static BIN_NAME: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$").unwrap());
 // https://host/path(.git) | http://... | ssh://git@host:port/path | git@host:path
@@ -116,6 +126,55 @@ pub fn binary_name(s: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err("바이너리 이름이 올바르지 않습니다".into())
+    }
+}
+
+/// Docker 이미지 이름 (rpanel-helper 와 같은 규칙)
+pub fn image(s: &str) -> Result<(), String> {
+    if s.starts_with("rpanel.local/") {
+        Err("rpanel.local 은 패널이 쓰는 이름입니다".into())
+    } else if s.len() <= 300 && IMAGE.is_match(s) {
+        Ok(())
+    } else {
+        Err(
+            "이미지 이름이 올바르지 않습니다 (예: nginx:1.29, ghcr.io/계정/앱:latest — 소문자)"
+                .into(),
+        )
+    }
+}
+
+/// 남겨 둘 컨테이너 폴더 목록 → 정규화된 공백 구분 문자열 (rpanel-helper 와 같은 규칙)
+pub fn volume_paths(input: &str) -> Result<String, String> {
+    let mut list: Vec<&str> = Vec::new();
+    for p in input
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .map(|p| p.trim_end_matches('/'))
+        .filter(|p| !p.is_empty())
+    {
+        let ok = p.len() <= 200
+            && VOLUME_PATH.is_match(p)
+            && !p.split('/').any(|s| s == ".." || s == ".")
+            && !matches!(p.split('/').nth(1), Some("proc" | "sys" | "dev"));
+        if !ok {
+            return Err(format!(
+                "컨테이너 폴더가 올바르지 않습니다: {p} (예: /data, /app/uploads)"
+            ));
+        }
+        if !list.contains(&p) {
+            list.push(p);
+        }
+    }
+    if list.len() > 10 {
+        return Err("데이터 폴더는 10개까지입니다".into());
+    }
+    Ok(list.join(" "))
+}
+
+pub fn registry_user(s: &str) -> Result<(), String> {
+    if REGISTRY_USER.is_match(s) {
+        Ok(())
+    } else {
+        Err("레지스트리 사용자 이름이 올바르지 않습니다".into())
     }
 }
 
@@ -263,6 +322,45 @@ mod tests {
         assert_eq!(slugify("Example API v2!"), "example-api-v2");
         assert_eq!(slugify("  --hello--  "), "hello");
         assert_eq!(slugify("한글만"), "");
+    }
+
+    #[test]
+    fn docker_images_and_volumes() {
+        for ok in [
+            "nginx",
+            "nginx:1.29-alpine",
+            "me/app",
+            "ghcr.io/me/my_app:v1.2.3",
+            "10.0.0.5:5000/team/app:latest",
+        ] {
+            assert!(image(ok).is_ok(), "{ok}");
+        }
+        assert!(image(&format!("nginx@sha256:{}", "a".repeat(64))).is_ok());
+        for bad in [
+            "",
+            "-v",
+            "--privileged",
+            "Nginx",
+            "nginx latest",
+            "nginx;id",
+            "nginx:",
+            "../x",
+            "https://ghcr.io/me/app",
+            "rpanel.local/app:other.1",
+        ] {
+            assert!(image(bad).is_err(), "{bad}");
+        }
+        assert_eq!(
+            volume_paths(" /data, /app/uploads/\n/data ").unwrap(),
+            "/data /app/uploads"
+        );
+        assert_eq!(volume_paths("").unwrap(), "");
+        assert_eq!(volume_paths("/").unwrap(), "");
+        for bad in ["data", "/a/../b", "/data:/etc", "/proc/x", "/sys", "/a$b"] {
+            assert!(volume_paths(bad).is_err(), "{bad}");
+        }
+        assert!(registry_user("robot$ci").is_ok());
+        assert!(registry_user("-u").is_err());
     }
 
     #[test]

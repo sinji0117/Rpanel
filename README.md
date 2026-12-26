@@ -33,6 +33,7 @@
   - **연결(리버스 프록시)**: 다른 서버나 포트로 넘겨줍니다.
 - **Git 자동 배포**: GitHub·GitLab에 코드를 올리면 서버가 알아서 빌드(`cargo build`, Python은 패키지 설치, Node.js는 `npm`, Java는 Maven·Gradle)하고 새 버전으로 바꿉니다. 실패하면 이전 버전으로 되돌아갑니다.
   - **프로젝트 화면**: 프런트 · 백엔드(API) · 관리자 화면을 한 화면에서 보고, 프런트의 `/api/`를 백엔드에 연결하고, 한 번에 배포합니다. 관리자 화면은 `admin.example.com`처럼 다른 도메인으로 붙입니다.
+- **Docker 이미지 실행**: Docker Hub·GHCR 등에 있는 이미지 이름만 넣으면 받아서 실행하고 도메인에 연결합니다. 비공개 이미지 로그인, 데이터 폴더 보존, 메모리 제한, 되돌리기, 백업을 지원합니다.
 - **파일 올리기**: 브라우저에서 끌어다 놓거나, FileZilla 같은 프로그램으로 올립니다.
 - **사이트 계정 (SSH · SFTP)**: 사이트마다 접속 계정을 여러 개 만들고, 수정·잠금·비밀번호 변경·삭제를 할 수 있습니다. 외주 개발자·디자이너에게 계정을 따로 줄 때 좋습니다.
 - **웹 터미널**: SSH 프로그램 없이 브라우저에서 바로 명령을 실행합니다. 사이트 터미널은 그 사이트 계정으로, 서버(root) 터미널은 서버에서 `sudo rpanel-terminal on` 으로 켰을 때만 2단계 인증 코드로 엽니다.
@@ -59,7 +60,7 @@
 
 사이트마다 별도의 리눅스 계정으로 나뉘어 있어서, 한 사이트에 문제가 생겨도 다른 사이트는 안전합니다.
 
-> **Rust · Python · Node.js · Java 프로그램을 위한 패널입니다.** PHP(WordPress 등)는 실행하지 않습니다.
+> **Rust · Python · Node.js · Java 프로그램을 위한 패널입니다.** 다른 언어로 만든 프로그램은 Docker 이미지로 실행할 수 있습니다. PHP(WordPress 등)를 직접 실행하는 기능은 없습니다.
 > (React·Vue 같은 화면은 빌드한 HTML 파일로 올리거나, Git 에서 빌드하게 하면 됩니다.)
 
 ---
@@ -132,7 +133,7 @@ https://서버IP:8443
 |---|---|---|
 | [첫 사이트 만들기 (Rust)](docs/first-site.md) | [사이트 계정 (SSH · SFTP)](docs/site-accounts.md) | [자주 묻는 질문](docs/faq.md) |
 | [Python 프로그램 올리기](docs/python.md) · [Node.js · Java](docs/node-java.md) | [데이터베이스 쓰기](docs/database.md) | [문제가 생겼을 때](docs/troubleshooting.md) |
-| [Git으로 자동 배포하기](docs/git-deploy.md) | [백업과 복원](docs/backup.md) | [기술 문서](docs/ADVANCED.md) |
+| [Git으로 자동 배포하기](docs/git-deploy.md) · [Docker 이미지](docs/docker.md) | [백업과 복원](docs/backup.md) | [기술 문서](docs/ADVANCED.md) |
 | | [언어 버전 (런타임)](docs/runtimes.md) | |
 | | [모니터링과 로그](docs/monitoring-logs.md) | |
 | | [알림](docs/notifications.md) | |

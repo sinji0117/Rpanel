@@ -72,7 +72,7 @@
 
 이미 MariaDB·Redis 를 쓰고 있는 서버에서 실행해도 기존 데이터와 Redis 비밀번호는 유지되고, 패널용 DB·설정만 추가됩니다.
 
-실행하는 서버 프로그램은 Rust · Python · Node.js · Java 입니다. PHP 런타임은 지원하지 않습니다. 다른 언어의 서비스는 다른 서버에 두고 리버스 프록시 사이트로 연결할 수 있습니다.
+실행하는 서버 프로그램은 Rust · Python · Node.js · Java 입니다. PHP 런타임은 지원하지 않습니다. 다른 언어의 서비스는 Docker 이미지로 실행하거나, 다른 서버에 두고 리버스 프록시 사이트로 연결할 수 있습니다.
 
 ## 보안 모델
 
@@ -85,6 +85,7 @@
   - MariaDB: 패널이 만든 DB(`/etc/rpanel/managed-dbs`)·추가 계정(`/etc/rpanel/managed-db-users`)만 삭제·덤프·복원·비밀번호 변경. 추가 계정 권한은 `ALL` 또는 `SELECT, SHOW VIEW` 를 그 DB 에만
   - Redis 계정: ACL 사용자. 이름·키 패턴을 화이트리스트로 검사하고, 비밀번호는 stdin 으로 받아 SHA-256 해시만 `/etc/redis/rpanel-users.conf`(root:redis 0640, redis.conf 가 include)에 저장. 권한은 `+@all -@admin -@dangerous`(읽기·쓰기) 또는 `+@read`(읽기 전용) + 키·채널 패턴 제한. `default` 등 예약 이름 거부
   - 비밀번호(DB 추가 계정·Redis 계정)는 명령줄이 아닌 stdin 으로 전달하고 `[A-Za-z0-9_.~-]{10,64}` 만 허용 (URL·SQL 에 그대로 넣어도 안전)
+  - Docker: 데몬 접근은 root 와 같은 권한이므로 패널에 주지 않습니다(`docker` 그룹에도 넣지 않음). helper 는 이미지 이름 · 포트 · 컨테이너 안 폴더 · 메모리만 받고 `docker run` 옵션과 systemd 유닛은 직접 만듭니다. 자세한 것은 [Docker 이미지 앱](#docker-이미지-앱)
   - SSL: 인증서와 개인키 일치 검사, 키는 root 0600
   - 응답 헤더(`add_header`): 정해진 보안 · 캐시 헤더만. CSP 정책은 백엔드와 같은 문자 규칙(`[A-Za-z0-9 :;/.*'_+=,-]`)으로 다시 검사해, 따옴표 · `$` · 중괄호로 다른 지시어를 끼워 넣을 수 없음
   - 사이트 추가 계정: 레지스트리(`/etc/rpanel/site-accounts`)에 있는 계정만 수정·삭제. 주 그룹은 그 사이트 유저 그룹, `htdocs`·`logs` 에 POSIX ACL(`u:<계정>:rwX` + default ACL) 로 쓰기 권한. SSH 공개키는 키 종류로 시작하는 줄만 허용(옵션·제어문자 거부). 비밀번호는 stdin 으로 전달
@@ -197,6 +198,15 @@
 - **Git Java 앱**: 빌드 명령(기본: `mvnw` → `pom.xml`(mvn) → `gradlew` → `build.gradle`(gradle), 테스트 생략)을 `MAVEN_OPTS=-Dmaven.repo.local=/var/lib/rpanel/cache/m2`, `GRADLE_USER_HOME=/var/lib/rpanel/cache/gradle` 로 실행. jar 는 `binary_name`(jar 경로, 선택) 또는 `target/*.jar` · `build/libs/*.jar` 중 가장 큰 실행용 jar(`-plain`·`-sources`·`-javadoc`·`-tests` 제외)를 릴리스의 `app.jar` 로 복사. 시작 명령 기본 `java $JAVA_OPTS -jar app.jar`.
 - Node.js · Java 서비스에도 JIT 때문에 `MemoryDenyWriteExecute` 를 걸지 않습니다.
 
+## Docker 이미지 앱
+
+- 종류 `docker`(소스 `image`). 배포: helper `docker-ensure`(없으면 `docker.io` 패키지 설치) → `docker-pull <slug> <배포id> <이미지>`(받은 이미지를 `rpanel.local/app:<slug>.<배포id>` 로 태그) → `docker-install`(환경변수는 stdin) → 헬스체크(경로가 있으면 HTTP 최대 120초, 없으면 8초 동안 꺼지지 않는지) → Nginx → `docker-prune`(최근 3개만 보관). 실패하면 `docker-revert` 로 이전 유닛 · 환경변수로 되돌립니다. 받은 이미지의 digest 를 커밋 자리에 기록합니다.
+- 유닛 `rpanel-app-<slug>.service` 가 `docker run --rm` 을 앞에서 실행하므로 시작 · 중지 · 서비스 로그는 다른 앱과 같습니다. 옵션은 고정입니다: `--pull never`, `no-new-privileges`, Docker 기본 capability 에서 `NET_RAW` · `MKNOD` · `AUDIT_WRITE` 제거(서버 네트워크를 쓰면 `NET_BIND_SERVICE` 도), 특권 모드 · 호스트 폴더 연결 · Docker 소켓 연결 없음. 포트는 `127.0.0.1:<앱 포트>` 로만 엽니다.
+- 네트워크: 기본은 bridge(`PORT=<컨테이너 포트>`, `BIND_ADDR=0.0.0.0:…`). `docker_host_network` 를 켜면 `--network host`(`PORT=<앱 포트>`, `BIND_ADDR=127.0.0.1:…`)라 서버의 DB 를 `127.0.0.1` 로 쓸 수 있습니다.
+- 데이터 폴더는 Docker 볼륨 `rpanel-<slug>-<경로 해시>`. 호스트 폴더를 연결하지 않으므로 컨테이너의 root 가 만든 setuid 파일이 사이트 폴더에 생기지 않습니다. 백업 · 복원은 helper 가 볼륨 내용을 tar 로 처리합니다(소유자 보존).
+- 레지스트리 로그인: 토큰은 stdin → `/etc/rpanel/docker/<slug>/auth/config.json`(root 0600). 패널 DB 에는 `<레지스트리> <사용자>` 만 저장합니다.
+- 웹훅: 토큰만 있는 호출과 GitHub `package` · `registry_package` 이벤트는 배포, `push` 는 건너뜀.
+
 ## Python 앱
 
 - **파일 사이트**: 사이트 추가 → Python. 문서 루트에 예시 `app.py`·`requirements.txt`·`README.txt` 를 만듭니다. 적용할 때마다 사이트 유저 권한으로 `<고른 Python> -m venv .venv`(없거나 버전이 다를 때만) → `.venv/bin/pip install -r requirements.txt` → (선택) 빌드 명령 → systemd 서비스 → 헬스체크.
@@ -228,6 +238,7 @@
 /etc/rpanel/site-users, managed-dbs, managed-db-users   helper 레지스트리
 /etc/rpanel/storage                        저장 위치 (바꾼 경우만)
 /etc/systemd/system/var-lib-rpanel-*.mount  다른 위치를 원래 경로에 연결 (bind)
+/etc/rpanel/docker/<slug>/                 Docker 앱 환경변수 · 레지스트리 로그인 (root 전용)
 /etc/redis/rpanel-users.conf               Redis 계정(ACL, 비밀번호 해시)
 /etc/rpanel/certs/<slug>/                  직접 올린 인증서 (root 0600)
 /etc/letsencrypt/live/rpanel-<slug>/       Let's Encrypt 인증서
@@ -309,6 +320,7 @@ scripts/test-all.sh                            # 위 전부를 CI 와 같은 순
 | GET/POST | `/api/projects`, `/api/projects/{id}` (PUT/DELETE), `/api/projects/{id}/apps` | Git 프로젝트·앱 |
 | GET/PUT/DELETE | `/api/apps/{id}` · GET/PUT `/env` · POST `/deploy` | 앱 |
 | GET/POST | `/api/apps/{id}/deployments`, `/api/deployments/{id}`, `/cancel`, `/rollback` | 배포·적용 기록 |
+| PUT/DELETE | `/api/apps/{id}/registry` (`username`, `password`) | Docker 비공개 이미지 로그인 · 로그아웃 |
 | GET/POST | `/api/apps/{id}/service`, `/journal`, `/deploy-key`, `/webhook`, POST `/api/hooks/{slug}` | 운영 |
 | GET/POST/PUT/DELETE | `/api/databases` (`password` 선택), `/api/databases/{id}` (앱 연결), `/password` (`password` 선택, 없으면 자동 생성), `/backups`, `/api/apps/{id}/databases`, `/api/apps/{id}/redis` | DB·Redis |
 | POST/DELETE | `/api/databases/{id}/users`, `/users/{uid}`, `/users/{uid}/password` | DB 추가 계정 |

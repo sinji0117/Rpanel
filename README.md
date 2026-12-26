@@ -107,6 +107,7 @@ curl -fsSL https://raw.githubusercontent.com/sinji0117/Rpanel/main/install.sh | 
 
 > 묻지 않고 기본값으로 바로 설치하려면 끝에 `-s -- --yes` 를 붙입니다: `curl -fsSL …/install.sh | sudo bash -s -- --yes`
 > 옵션 목록은 `-s -- --help`. 직접 받아서 설치하려면 [릴리스](https://github.com/sinji0117/Rpanel/releases/latest)에서 `rpanel-linux-x86_64.tar.gz`(ARM 서버는 `aarch64`)를 받아 `tar -xzf rpanel-linux-*.tar.gz && cd rpanel && sudo ./install.sh`.
+> **Docker 로 실행**: 서버에 직접 설치하지 않고 컨테이너 하나로 쓰려면 [Rpanel 을 Docker 로 실행하기](docs/docker-image.md)를 보세요.
 
 ### 3. 브라우저로 접속합니다
 

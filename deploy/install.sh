@@ -151,8 +151,11 @@ spin "패키지 목록 받기 (apt-get update)" apt-get update -q || die "apt-ge
 spin "기본 패키지 설치 (Nginx · MariaDB · Redis · Python …)" apt-get install -y -q curl ca-certificates gnupg git rsync openssl sudo build-essential pkg-config libssl-dev \
   openssh-client openssh-server nginx mariadb-server mariadb-client redis-server ufw certbot unzip zip \
   python3 python3-venv python3-pip python3-dev acl xz-utils || die "기본 패키지 설치 실패"
+# 컨테이너(Docker · LXC): 스왑 · 게스트 에이전트는 호스트가 맡음
+IN_CONTAINER=0; systemd-detect-virt -cq 2>/dev/null && IN_CONTAINER=1
+(( IN_CONTAINER )) && SWAP=0
 # 가상머신이면 게스트 에이전트 (없어도 무관)
-apt-get install -y -q qemu-guest-agent >/dev/null 2>&1 || true
+(( IN_CONTAINER )) || apt-get install -y -q qemu-guest-agent >/dev/null 2>&1 || true
 # 시간대가 UTC 기본값이면 서울로 (이미 정했다면 유지)
 [[ "$(timedatectl show -p Timezone --value 2>/dev/null || echo UTC)" == "Etc/UTC" || "$(timedatectl show -p Timezone --value 2>/dev/null || echo UTC)" == "UTC" ]] \
   && timedatectl set-timezone "${RPANEL_TZ:-Asia/Seoul}" 2>/dev/null || true

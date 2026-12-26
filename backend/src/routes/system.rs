@@ -294,28 +294,6 @@ pub fn is_newer(a: &str, b: &str) -> bool {
     parse(a) > parse(b)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn version_compare() {
-        assert!(is_newer("0.4.0", "0.3.0"));
-        assert!(is_newer("v0.3.1", "0.3.0"));
-        assert!(is_newer("1.0.0", "0.9.9"));
-        assert!(is_newer("0.10.0", "0.9.0"));
-        assert!(!is_newer("0.3.0", "0.3.0"));
-        assert!(!is_newer("0.2.9", "0.3.0"));
-    }
-
-    #[test]
-    fn cargo_toml_version() {
-        let t = "[package]\nname = \"rpanel\"\nversion = \"0.4.0\"\n\n[dependencies]\nversion = \"9\"\n";
-        assert_eq!(cargo_version(t).as_deref(), Some("0.4.0"));
-        assert_eq!(cargo_version("[dependencies]\nversion = \"1\""), None);
-    }
-}
-
 #[derive(Deserialize)]
 pub struct SystemLogQuery {
     pub kind: String,
@@ -398,4 +376,26 @@ pub async fn processes(user: AuthUser) -> AppResult<Json<serde_json::Value>> {
         .await
         .map_err(|e| anyhow::anyhow!(e))?;
     Ok(Json(json!({ "processes": list, "summary": summary })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_compare() {
+        assert!(is_newer("0.4.0", "0.3.0"));
+        assert!(is_newer("v0.3.1", "0.3.0"));
+        assert!(is_newer("1.0.0", "0.9.9"));
+        assert!(is_newer("0.10.0", "0.9.0"));
+        assert!(!is_newer("0.3.0", "0.3.0"));
+        assert!(!is_newer("0.2.9", "0.3.0"));
+    }
+
+    #[test]
+    fn cargo_toml_version() {
+        let t = "[package]\nname = \"rpanel\"\nversion = \"0.4.0\"\n\n[dependencies]\nversion = \"9\"\n";
+        assert_eq!(cargo_version(t).as_deref(), Some("0.4.0"));
+        assert_eq!(cargo_version("[dependencies]\nversion = \"1\""), None);
+    }
 }

@@ -3,14 +3,25 @@
 #   deploy/docker/smoke-test.sh [추가 compose 파일]     ⚠ "rpanel-smoke" 프로젝트의 볼륨을 지우고 시작합니다
 set -euo pipefail
 cd "$(dirname "$0")"
-DC=(docker compose -p rpanel-smoke -f compose.yml); [[ -z "${1:-}" ]] || DC+=(-f "$1")
-P=https://127.0.0.1:8443
+# 호스트의 80 · 443 을 이미 쓰는 컴퓨터(GitHub 러너에서도 가끔 있음)에서도 되게 시험용 포트로 엽니다
+PORTS="$(mktemp --suffix=.yml)"
+cat > "$PORTS" <<'EOF'
+services:
+  rpanel:
+    ports: !override ["127.0.0.1:18080:80", "127.0.0.1:18443:443", "127.0.0.1:18444:8443", "127.0.0.1:12222:22"]
+EOF
+DC=(docker compose -p rpanel-smoke -f compose.yml -f "$PORTS"); [[ -z "${1:-}" ]] || DC+=(-f "$1")
 fail() {
   echo "✘ $*" >&2
   docker exec rpanel bash -c 'systemctl --failed --no-pager; journalctl -n 80 --no-pager' >&2 || docker logs --tail 80 rpanel >&2 || true
   exit 1
 }
+host() { # host <컨테이너 포트> → 호스트에서 접속할 주소 (network_mode: host 면 같은 포트)
+  local a; a="$(docker port rpanel "$1/tcp" 2>/dev/null | head -n1)" || true
+  echo "${a:-127.0.0.1:$1}"
+}
 wait_panel() {
+  P="https://$(host 8443)"
   for _ in $(seq 90); do
     curl -fsSk "$P/api/health" 2>/dev/null | grep '"status":"ok"' >/dev/null && docker exec rpanel test -f /etc/rpanel/.docker-installed && return
     sleep 2
@@ -22,7 +33,7 @@ api() { # api <메서드> <경로> [본문]
 }
 wait_site() { # wait_site <도메인>
   for _ in $(seq 60); do
-    curl -fsS -H "Host: $1" http://127.0.0.1/ >/dev/null 2>&1 && return
+    curl -fsS -H "Host: $1" "http://$(host 80)/" >/dev/null 2>&1 && return
     sleep 2
   done
   fail "$1 이 응답하지 않음"
@@ -30,7 +41,7 @@ wait_site() { # wait_site <도메인>
 step() { echo "▶ $*"; }
 
 "${DC[@]}" down -v >/dev/null 2>&1 || true
-trap '"${DC[@]}" down -v >/dev/null 2>&1 || true' EXIT
+trap '"${DC[@]}" down -v >/dev/null 2>&1 || true; rm -f "$PORTS"' EXIT
 step "처음 켜기"; "${DC[@]}" up -d; wait_panel
 bad="$(docker exec rpanel systemctl --failed --no-legend --plain --no-pager)"; [[ -z "$bad" ]] || fail "실패한 서비스: $bad"
 

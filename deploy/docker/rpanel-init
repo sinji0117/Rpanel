@@ -1,0 +1,24 @@
+#!/bin/bash
+# 컨테이너의 첫 프로세스: cgroup 을 쓸 수 있게 하고, 환경변수 옵션을 남긴 뒤 systemd 로 넘김
+set -euo pipefail
+
+# cgroup v2: 컨테이너에는 읽기 전용으로 연결되므로 이 컨테이너 몫만 쓰기로 바꿈 (compose.yml 의 cgroup: private)
+if [[ -f /sys/fs/cgroup/cgroup.controllers ]]; then
+  mount -o remount,rw /sys/fs/cgroup 2>/dev/null || true
+  if ! { mkdir -p /sys/fs/cgroup/rpanel-test && rmdir /sys/fs/cgroup/rpanel-test; } 2>/dev/null; then
+    echo "✘ 권한이 부족해 시작할 수 없습니다. 설명서의 compose.yml 을 그대로 쓰세요:" >&2
+    echo "  https://github.com/beripick/Rpanel/blob/main/docs/docker-image.md" >&2
+    exit 1
+  fi
+fi
+
+# systemd 서비스는 컨테이너 환경변수를 물려받지 않으므로 파일로 넘김 (rpanel-firstboot 가 읽음)
+umask 077
+for v in RPANEL_MODE RPANEL_TRUSTED_PROXY RPANEL_ALLOW_FROM RPANEL_PANEL_DOMAIN RPANEL_EMAIL RPANEL_MONGODB TZ \
+         http_proxy https_proxy HTTP_PROXY HTTPS_PROXY no_proxy NO_PROXY; do
+  val="${!v:-}"
+  [[ -z "$val" ]] || printf '%s=%s\n' "$v" "${val//[$'\n\r']/}"
+done > /run/rpanel-docker.env
+umask 022
+
+exec /sbin/init --log-target=journal --show-status=false

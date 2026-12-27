@@ -1,0 +1,17 @@
+[Unit]
+Description=Rpanel first boot setup (container)
+ConditionPathExists=!/etc/rpanel/.docker-installed
+After=network-online.target mariadb.service redis-server.service nginx.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/rpanel-firstboot
+Restart=on-failure
+RestartSec=30
+TimeoutStartSec=30min
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=multi-user.target

@@ -14,6 +14,7 @@
 | [Git으로 자동 배포하기](git-deploy.md) | GitHub · GitLab 에서 서버가 직접 빌드 · 웹훅 자동 배포 · 프런트·백엔드·관리자 한 화면 |
 | [Docker 이미지 실행하기](docker.md) | Docker Hub · GHCR 이미지를 컨테이너로 실행 · 비공개 이미지 · 데이터 폴더 · 자동 배포 |
 | [메일 서버 올리기](mail-server.md) | 25·465·587·993 같은 낮은 포트를 쓰는 앱 · pickmail 설치 예 |
+| [Rpanel 을 Docker 로 실행하기](docker-image.md) | 패널 전체를 컨테이너 하나로 실행 · 업데이트 · 주의할 점 |
 
 ## 관리하기
 

@@ -1,0 +1,31 @@
+#!/bin/bash
+# 컨테이너를 처음 켤 때 한 번: 이 컨테이너만의 키 · 비밀번호를 만들고 패널을 설치 (실패하면 systemd 가 다시 시도)
+set -euo pipefail
+DONE=/etc/rpanel/.docker-installed
+
+opt() { sed -n "s/^$1=//p" /run/rpanel-docker.env 2>/dev/null | tail -n1; }
+
+echo "Rpanel 을 준비합니다. 처음 한 번만 1~3분 걸립니다."
+ssh-keygen -A >/dev/null
+tz="$(opt TZ)"; tz="${tz:-Asia/Seoul}"
+if [[ "$tz" != *..* && -f "/usr/share/zoneinfo/$tz" ]]; then
+  ln -sfn "/usr/share/zoneinfo/$tz" /etc/localtime; echo "$tz" > /etc/timezone
+  export RPANEL_TZ="$tz"
+fi
+
+for v in http_proxy https_proxy HTTP_PROXY HTTPS_PROXY no_proxy NO_PROXY; do
+  val="$(opt "$v")"; [[ -z "$val" ]] || export "$v=$val"
+done
+
+# 방화벽은 컨테이너 밖(호스트 · 클라우드)에서 정하므로 끄고 시작
+args=(--no-build --no-firewall --no-swap)
+[[ "$(opt RPANEL_MONGODB)" == 1 ]] && args+=(--mongodb) || args+=(--no-mongodb)
+val="$(opt RPANEL_MODE)";          [[ -z "$val" ]] || args+=("--mode=$val")
+val="$(opt RPANEL_TRUSTED_PROXY)"; [[ -z "$val" ]] || args+=("--trusted-proxy=$val")
+val="$(opt RPANEL_ALLOW_FROM)";    [[ -z "$val" ]] || args+=("--allow-from=$val")
+val="$(opt RPANEL_PANEL_DOMAIN)";  [[ -z "$val" ]] || args+=("--panel-domain=$val")
+val="$(opt RPANEL_EMAIL)";         [[ -z "$val" ]] || args+=("--email=$val")
+
+bash /opt/rpanel-pkg/deploy/install.sh "${args[@]}"
+touch "$DONE"
+echo "컨테이너의 8443 포트를 연결한 주소로 접속하세요. 예: https://서버IP:8443"

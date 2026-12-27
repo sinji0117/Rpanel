@@ -1,0 +1,87 @@
+name: Docker image
+
+# Rpanel 전체를 담은 이미지(deploy/docker)를 만들고 실제로 켜서 시험합니다.
+# 올리는 것은 beripick/Rpanel 저장소에서만 → ghcr.io/beripick/rpanel (:latest · :v0.25.0)
+#   - main 에 버전(backend/Cargo.toml)이나 이미지 파일이 바뀌면 자동, Actions 화면에서 직접 실행도 가능
+
+on:
+  push:
+    branches: [main]
+    paths: [backend/Cargo.toml, deploy/docker/**, .dockerignore, .github/workflows/docker.yml]
+  pull_request:
+    paths: [backend/Cargo.toml, deploy/**, .dockerignore, .github/workflows/docker.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGE: ghcr.io/beripick/rpanel
+
+jobs:
+  image:
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, arch: amd64 }
+          - { runner: ubuntu-24.04-arm, arch: arm64 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend
+          key: docker-${{ matrix.arch }}
+      - run: npm ci --no-audit --no-fund && npm run build
+        working-directory: frontend
+      - run: cargo build --release --locked --bins
+        working-directory: backend
+      - run: bash deploy/make-package.sh dist-pkg
+      - name: 이미지 만들기
+        run: |
+          docker build -f deploy/docker/Dockerfile -t "$IMAGE:latest" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$(cat dist-pkg/VERSION)" .
+      - name: 켜서 시험하기 (관리자 · 사이트 · DB · 재시작)
+        run: deploy/docker/smoke-test.sh
+      - name: 올리기 (CPU 별)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository_owner == 'beripick'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag "$IMAGE:latest" "$IMAGE:build-$GITHUB_RUN_ID-${{ matrix.arch }}"
+          docker push -q "$IMAGE:build-$GITHUB_RUN_ID-${{ matrix.arch }}"
+
+  # 두 CPU 의 이미지를 태그 하나로 묶음
+  publish:
+    needs: image
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository_owner == 'beripick'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          v="v$(sed -nE 's/^version *= *"([^"]+)".*/\1/p' backend/Cargo.toml | head -n1)"
+          docker buildx imagetools create -t "$IMAGE:$v" -t "$IMAGE:latest" \
+            "$IMAGE:build-$GITHUB_RUN_ID-amd64" "$IMAGE:build-$GITHUB_RUN_ID-arm64"
+          docker buildx imagetools inspect "$IMAGE:$v"

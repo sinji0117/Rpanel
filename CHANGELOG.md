@@ -2,7 +2,7 @@
 
 버전 번호는 [Semantic Versioning](https://semver.org/lang/ko/)을 따릅니다. 업데이트는 서버에서 `sudo rpanel-update`.
 
-## 다음 버전
+## v0.26.0 — 2026-12-30
 
 **새 화면 디자인**
 

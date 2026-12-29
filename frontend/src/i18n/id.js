@@ -1650,4 +1650,5 @@ export default {
   "비밀번호 또는 토큰": "Kata sandi atau token",
   "Webhook — 이미지가 올라오면 자동 배포": "Webhook — deploy otomatis saat image diunggah",
   "CI 에서 이미지를 올린 뒤 아래 명령을 실행하면 새 이미지를 받아 다시 배포합니다. GitHub 웹훅은 Packages 이벤트를 고르세요.": "Jalankan perintah di bawah setelah CI mengunggah image untuk mengunduh image baru dan deploy ulang. Untuk webhook GitHub, pilih event Packages.",
+  "사이트, 데이터베이스, 백업을 한 화면에서 관리하세요.": "Kelola situs, basis data, dan cadangan di satu tempat.",
 }

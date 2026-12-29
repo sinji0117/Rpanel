@@ -73,7 +73,7 @@ function AuditLog() {
   const rows = (audit.data ?? []).filter((e) => !k || [e.action, e.target, e.email, e.ip].some((v) => v?.toLowerCase().includes(k)))
   return (
     <section className="card">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ink-700/70 px-5 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ink-800 px-5 py-3">
         <p className="text-xs text-ink-400">{t('패널에서 누가 언제 무엇을 했는지 (로그인, 만들기·바꾸기·지우기)')}</p>
         <div className="flex flex-wrap items-center gap-2">
           <input className="input w-full py-1 text-xs sm:w-48" placeholder={t('검색…')} aria-label={t('활동 검색')} value={q} onChange={(e) => setQ(e.target.value)} />
@@ -122,7 +122,7 @@ function DeploymentLog() {
   const rows = onlyActive ? (list.data ?? []).filter(isActive) : list.data
   return (
     <section className="card">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ink-700/70 px-5 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ink-800 px-5 py-3">
         <p className="text-xs text-ink-400">{t('모든 앱·사이트의 배포·적용 기록. 줄을 누르면 전체 로그를 봅니다.')}</p>
         <div className="flex items-center gap-2">
           <div className="flex rounded-lg border border-ink-700 p-0.5 text-xs" role="group" aria-label={t('진행 중인 배포')}>

@@ -68,7 +68,7 @@ export default function Sites() {
       ) : (
         <div className="card overflow-x-auto">
           <table className="w-full text-sm">
-            <thead className="border-b border-ink-700/70 text-left text-xs text-ink-400">
+            <thead className="border-b border-ink-800 text-left text-xs text-ink-400">
               <tr>
                 <th className="px-5 py-3 font-medium">{t('도메인')}</th>
                 <th className="px-3 py-3 font-medium">{t('응답')}</th>

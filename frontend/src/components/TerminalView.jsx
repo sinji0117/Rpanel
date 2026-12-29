@@ -8,14 +8,14 @@ import { t } from '../i18n'
 
 // 터미널은 패널 테마와 상관없이 늘 어두운 색 (명령 출력 색이 잘 보이도록)
 const THEME = {
-  background: '#0a0d12',
+  background: '#12151c',
   foreground: '#e4e8ee',
-  cursor: '#34d399',
-  cursorAccent: '#0a0d12',
-  selectionBackground: '#34d39955',
+  cursor: '#34d3aa',
+  cursorAccent: '#12151c',
+  selectionBackground: '#34d3aa55',
   black: '#1a2029',
   red: '#f87171',
-  green: '#34d399',
+  green: '#34d3aa',
   yellow: '#fbbf24',
   blue: '#60a5fa',
   magenta: '#c084fc',
@@ -165,7 +165,7 @@ export default function TerminalView({ target, onEnded, active = true, className
   }, [active])
 
   return (
-    <div className={`relative overflow-hidden rounded-lg border border-ink-700 bg-[#0a0d12] ${className}`} data-testid="terminal" data-state={state}>
+    <div className={`relative overflow-hidden rounded-lg border border-ink-700 bg-[#12151c] ${className}`} data-testid="terminal" data-state={state}>
       <div ref={box} className="h-full w-full p-2" />
       {state === 'connecting' && !error && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-sm text-[#7d889b]">{t('연결하는 중…')}</div>

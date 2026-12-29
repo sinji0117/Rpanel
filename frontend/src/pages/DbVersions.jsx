@@ -94,7 +94,7 @@ function EngineCard({ e, busyAll, onStarted }) {
               : last.status === 'done'
                 ? t('{v} 로 바꿨습니다', { v: last.target })
                 : t('{v} 로 바꾸지 못했습니다', { v: last.target })}
-            {last.finished_at && <span className="ml-2 text-ink-600">{dateTime(last.finished_at)}</span>}
+            {last.finished_at && <span className="ml-2 text-ink-500">{dateTime(last.finished_at)}</span>}
           </p>
           {log && <pre className="mt-2 max-h-56 overflow-auto rounded-lg bg-ink-950 p-3 font-mono text-[11px] whitespace-pre-wrap text-ink-300">{log}</pre>}
         </div>

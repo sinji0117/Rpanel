@@ -17,15 +17,19 @@ export function ToastProvider({ children }) {
           <div
             key={t.id}
             role={t.kind === 'error' ? 'alert' : 'status'}
-            className={`pointer-events-auto rounded-lg border px-4 py-3 text-sm shadow-xl shadow-black/40 ${
+            className={`pointer-events-auto flex items-start gap-3 rounded-lg border bg-ink-900 px-4 py-3 text-sm text-ink-100 shadow-xl shadow-black/15 ${
               t.kind === 'error'
-                ? 'border-fail/40 bg-[#2a1416] text-red-200'
+                ? 'border-fail/40'
                 : t.kind === 'success'
-                  ? 'border-signal/40 bg-[#0f2a20] text-emerald-200'
-                  : 'border-ink-700 bg-ink-850 text-ink-100'
+                  ? 'border-signal/40'
+                  : 'border-ink-700'
             }`}
           >
-            {t.message}
+            <span
+              className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${t.kind === 'error' ? 'bg-fail' : t.kind === 'success' ? 'bg-signal' : 'bg-ink-500'}`}
+              aria-hidden="true"
+            />
+            <span className="min-w-0 flex-1 break-words">{t.message}</span>
           </div>
         ))}
       </div>

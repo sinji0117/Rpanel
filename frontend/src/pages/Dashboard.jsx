@@ -2,7 +2,7 @@ import { Link } from 'react-router'
 import { useState } from 'react'
 import LineChart, { timeLabel } from '../components/LineChart'
 import { VersionRows } from '../components/VersionInfo'
-import { ErrorBox, HelpTip, PageHeader, StatusBadge } from '../components/ui'
+import { ErrorBox, HelpTip, Icon, PageHeader, StatusBadge } from '../components/ui'
 import { get } from '../lib/api'
 import { ago, bytes, percent, shortSha, uptime } from '../lib/format'
 import { useFetch, useInterval } from '../lib/useFetch'
@@ -15,12 +15,26 @@ import RebootButton from '../components/RebootButton'
 import SystemSnapshotModal from '../components/SystemSnapshotModal'
 import { t, tx } from '../i18n'
 
-function Stat({ label, value, sub }) {
+const TONES = {
+  brand: 'bg-signal/15 text-signal',
+  sky: 'bg-sky-400/15 text-sky-300',
+  amber: 'bg-amber-400/15 text-amber-300',
+  violet: 'bg-purple-400/15 text-purple-300',
+}
+
+function Stat({ label, value, sub, icon, tone = 'brand' }) {
   return (
-    <div className="card px-5 py-4">
-      <p className="text-xs text-ink-400">{label}</p>
-      <p className="mt-1.5 text-2xl font-semibold tabular-nums">{value}</p>
-      {sub && <p className="mt-1 text-xs text-ink-400">{sub}</p>}
+    <div className="card p-5">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-sm text-ink-400">{label}</p>
+          <p className="mt-1.5 text-2xl font-bold tracking-tight tabular-nums">{value}</p>
+        </div>
+        <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-lg ${TONES[tone]}`}>
+          <Icon d={icon} className="h-5 w-5" />
+        </span>
+      </div>
+      {sub && <p className="mt-2 text-xs text-ink-400">{sub}</p>}
     </div>
   )
 }
@@ -46,14 +60,14 @@ function UptimeStat({ bootTime, panelStarted, latest }) {
   ]
     .filter(Boolean)
     .join(' · ')
-  return <Stat label={t('가동 시간')} value={secs != null ? <span data-testid="uptime-value">{uptime(secs)}</span> : '–'} sub={sub || null} />
+  return <Stat icon="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2" tone="violet" label={t('가동 시간')} value={secs != null ? <span data-testid="uptime-value">{uptime(secs)}</span> : '–'} sub={sub || null} />
 }
 
 function ChartCard({ title, right, children }) {
   return (
-    <div className="rounded-lg border border-ink-700/70 bg-ink-950/40">
-      <div className="flex items-center justify-between border-b border-ink-700/70 px-4 py-2.5">
-        <h3 className="text-sm font-medium">{title}</h3>
+    <div className="rounded-lg border border-ink-800">
+      <div className="flex items-center justify-between px-4 pt-3.5">
+        <h3 className="text-sm font-semibold">{title}</h3>
         <span className="text-sm font-medium tabular-nums">{right}</span>
       </div>
       <div className="px-2 pt-3 pb-2">{children}</div>
@@ -86,9 +100,9 @@ function Monitoring({ latest, cpuCount, autoRefresh = true }) {
   }
 
   return (
-    <section className="card mt-4" aria-label={t('모니터링')}>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink-700/70 px-5 py-3.5">
-        <h2 className="text-sm font-medium">{t('모니터링')}</h2>
+    <section className="card mt-6" aria-label={t('모니터링')}>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink-800 px-5 py-3.5">
+        <h2 className="text-base font-semibold">{t('모니터링')}</h2>
         <div className="flex items-center gap-2">
           <HelpTip label={t('모니터링 도움말')}>{t('패널이 1분마다 서버 상태를 기록합니다 (최근 7일 보관). 그래프에 마우스를 올리면 그 시각의 값을 볼 수 있습니다.')}</HelpTip>
           <select
@@ -127,7 +141,7 @@ function Monitoring({ latest, cpuCount, autoRefresh = true }) {
               </>
             }
           >
-            <LineChart label={t('CPU 사용률')} times={times} max={100} format={pct} series={[{ name: 'CPU', color: '#3b82f6', values: pts.map((p) => p.c) }]} />
+            <LineChart label={t('CPU 사용률')} times={times} max={100} format={pct} series={[{ name: 'CPU', color: 'var(--color-signal)', values: pts.map((p) => p.c) }]} />
           </ChartCard>
           <ChartCard
             title={t('메모리 사용률')}
@@ -205,7 +219,7 @@ export default function Dashboard() {
               role="switch"
               aria-checked={autoRefresh}
               onClick={() => setAutoRefresh((v) => !v)}
-              className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+              className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition cursor-pointer ${
                 autoRefresh
                   ? 'border-signal/40 bg-signal/10 text-signal hover:bg-signal/20'
                   : 'border-ink-700 bg-ink-900 text-ink-400 hover:border-ink-600 hover:text-ink-200'
@@ -235,24 +249,24 @@ export default function Dashboard() {
             <button
               type="button"
               onClick={() => setSnapshotOpen(true)}
-              className="btn-ghost inline-flex items-center gap-1.5 px-3 py-1.5 text-xs text-ink-300 hover:text-ink-100 hover:border-ink-600 cursor-pointer"
+              className="btn-ghost inline-flex items-center gap-1.5 px-3 py-2 text-xs text-ink-300 hover:text-ink-100 hover:border-ink-600 cursor-pointer"
               title={t('시스템 스냅샷')}
             >
-              <span aria-hidden="true">📷</span>
+              <Icon d="M4 7h3l2-3h6l2 3h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM12 10a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z" className="h-4 w-4" />
               <span>{t('시스템 스냅샷')}</span>
             </button>
 
             <button
               type="button"
               onClick={() => setExportOpen(true)}
-              className="btn-ghost inline-flex items-center gap-1.5 px-3 py-1.5 text-xs text-ink-300 hover:text-ink-100 hover:border-ink-600 cursor-pointer"
+              className="btn-ghost inline-flex items-center gap-1.5 px-3 py-2 text-xs text-ink-300 hover:text-ink-100 hover:border-ink-600 cursor-pointer"
               title={t('데이터 내보내기')}
             >
-              <span aria-hidden="true">📥</span>
+              <Icon d="M12 3v12M7 10l5 5 5-5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" className="h-4 w-4" />
               <span>{t('내보내기')}</span>
             </button>
 
-            <RebootButton className="btn-ghost inline-flex items-center gap-1.5 px-3 py-1.5 text-xs text-ink-300 hover:text-ink-100 hover:border-ink-600 cursor-pointer" />
+            <RebootButton className="btn-ghost inline-flex items-center gap-1.5 px-3 py-2 text-xs text-ink-300 hover:text-ink-100 hover:border-ink-600 cursor-pointer" />
 
             <Link to="/sites?new=1" className="btn-primary">
               {t('+ 사이트 추가')}
@@ -286,13 +300,13 @@ export default function Dashboard() {
       <ErrorBox error={overview.error} />
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Stat label={t('프로젝트')} value={o?.projects ?? '–'} />
-        <Stat label={t('앱')} value={o?.apps.total ?? '–'} sub={o ? t('실행 중 {v} · 실패 {v2}', { v: o.apps.by_status.running ?? 0, v2: o.apps.by_status.failed ?? 0 }) : null} />
-        <Stat label={t('배포 (24시간)')} value={o?.deployments_24h.total ?? '–'} sub={o ? t('실패 {failed}', { failed: o.deployments_24h.failed }) : null} />
+        <Stat icon="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z" label={t('프로젝트')} value={o?.projects ?? '–'} />
+        <Stat icon="M12 2.5l8.5 4.8v9.4L12 21.5l-8.5-4.8V7.3zM12 12l8.5-4.7M12 12v9.5M12 12L3.5 7.3" tone="sky" label={t('앱')} value={o?.apps.total ?? '–'} sub={o ? t('실행 중 {v} · 실패 {v2}', { v: o.apps.by_status.running ?? 0, v2: o.apps.by_status.failed ?? 0 }) : null} />
+        <Stat icon="M12 15V3M7 8l5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" tone="amber" label={t('배포 (24시간)')} value={o?.deployments_24h.total ?? '–'} sub={o ? t('실패 {failed}', { failed: o.deployments_24h.failed }) : null} />
         <UptimeStat bootTime={info.data?.boot_time} panelStarted={info.data?.panel_started_at} latest={latest} />
       </div>
 
-      <div className="mt-4">
+      <div className="mt-6">
         <SystemResourceMonitor
           latest={latest}
           history={history}
@@ -303,19 +317,19 @@ export default function Dashboard() {
         />
       </div>
 
-      <div className="mt-4">
+      <div className="mt-6">
         <HistoricalTrendChart autoRefresh={autoRefresh} />
       </div>
 
       <Monitoring latest={latest} cpuCount={host?.cpu_count} autoRefresh={autoRefresh} />
 
-      <div className="mt-4">
+      <div className="mt-6">
         <SystemLogViewer autoRefresh={autoRefresh} />
       </div>
 
-      <div className="mt-4 grid gap-4 lg:grid-cols-3">
+      <div className="mt-6 grid gap-6 lg:grid-cols-3">
         <div className="card p-5" aria-label={t('시스템')}>
-          <h2 className="text-sm font-medium">{t('시스템')}</h2>
+          <h2 className="text-base font-semibold">{t('시스템')}</h2>
           {info.data && (
             <dl className="mt-4 grid grid-cols-[96px_1fr] gap-y-2 text-sm">
               <VersionRows />
@@ -337,8 +351,8 @@ export default function Dashboard() {
           )}
         </div>
         <div className="card lg:col-span-2">
-          <div className="flex items-center justify-between border-b border-ink-700/70 px-5 py-3.5">
-            <h2 className="text-sm font-medium">{t('최근 배포')}</h2>
+          <div className="flex items-center justify-between border-b border-ink-800 px-5 py-3.5">
+            <h2 className="text-base font-semibold">{t('최근 배포')}</h2>
             <Link to="/projects" className="text-xs text-ink-400 hover:text-ink-100">
               {t('프로젝트 →')}
             </Link>

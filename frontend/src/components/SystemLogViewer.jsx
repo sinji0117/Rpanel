@@ -150,7 +150,7 @@ export default function SystemLogViewer({ autoRefresh = true, height = 'h-72' })
   return (
     <section className="card overflow-hidden" aria-label={t('서버 시스템 이벤트 및 오류 로그')}>
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink-700/70 bg-ink-950/40 px-5 py-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink-800 bg-ink-950/40 px-5 py-3.5">
         <div className="flex items-center gap-3">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-sky-500/30 bg-sky-500/10 text-sky-400">
             <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2">
@@ -187,11 +187,11 @@ export default function SystemLogViewer({ autoRefresh = true, height = 'h-72' })
               ) : (
                 <span className="text-signal">{t('정상')}</span>
               )}
-              <span className="mx-1.5 text-ink-600">·</span>
+              <span className="mx-1.5 text-ink-500">·</span>
               {summary.warnings > 0 && (
                 <>
                   <span className="font-medium text-warn">{t('경고 {n}건', { n: summary.warnings })}</span>
-                  <span className="mx-1.5 text-ink-600">·</span>
+                  <span className="mx-1.5 text-ink-500">·</span>
                 </>
               )}
               <span>{t('{n}개', { n: summary.total })} {t('실시간 이벤트')}</span>
@@ -218,7 +218,7 @@ export default function SystemLogViewer({ autoRefresh = true, height = 'h-72' })
       </div>
 
       {/* Advanced Search & Filter Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink-700/70 bg-ink-950/25 px-5 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink-800 bg-ink-950/25 px-5 py-2.5">
         {/* Left: Severity Level Filter Chips */}
         <div className="flex flex-wrap items-center gap-1.5">
           {LEVELS.map((lvl) => (

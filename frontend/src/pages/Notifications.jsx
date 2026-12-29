@@ -62,7 +62,7 @@ function NotificationList() {
   const shown = (list.data?.items ?? []).filter((n) => (cat === 'all' || categoryOf(n) === cat) && (level === 'all' || n.level === level))
   return (
     <section className="card">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ink-700/70 px-5 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ink-800 px-5 py-3">
         <label className="flex items-center gap-2 text-sm text-ink-300">
           <input type="checkbox" checked={unreadOnly} onChange={(e) => setUnreadOnly(e.target.checked)} /> {t('안 읽은 것만')}
         </label>
@@ -81,7 +81,7 @@ function NotificationList() {
       </div>
       <ErrorBox error={list.error} />
       {list.loading && <Loading compact />}
-      <div className="flex flex-wrap items-center gap-2 border-b border-ink-700/70 px-5 py-2.5">
+      <div className="flex flex-wrap items-center gap-2 border-b border-ink-800 px-5 py-2.5">
         <div className="flex flex-wrap gap-1" role="tablist" aria-label={t('알림 분류')}>
           {CATEGORIES.map((c) => {
             const n = (list.data?.items ?? []).filter((x) => c.id === 'all' || categoryOf(x) === c.id)
@@ -122,7 +122,7 @@ function NotificationList() {
                   {notificationTitle(n)}
                 </p>
                 {n.body && <pre className="mt-1 font-sans text-xs whitespace-pre-wrap text-ink-400">{n.body}</pre>}
-                <p className="mt-1 text-[11px] text-ink-600">{dateTime(n.created_at)}</p>
+                <p className="mt-1 text-[11px] text-ink-500">{dateTime(n.created_at)}</p>
               </div>
               <div className="flex shrink-0 items-start gap-1.5">
                 {n.link && (

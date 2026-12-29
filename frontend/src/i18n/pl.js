@@ -1650,4 +1650,5 @@ export default {
   "비밀번호 또는 토큰": "Hasło lub token",
   "Webhook — 이미지가 올라오면 자동 배포": "Webhook — automatyczne wdrożenie po przesłaniu obrazu",
   "CI 에서 이미지를 올린 뒤 아래 명령을 실행하면 새 이미지를 받아 다시 배포합니다. GitHub 웹훅은 Packages 이벤트를 고르세요.": "Po przesłaniu obrazu z CI uruchom poniższe polecenie, aby pobrać nowy obraz i wdrożyć ponownie. W webhooku GitHub wybierz zdarzenie Packages.",
+  "사이트, 데이터베이스, 백업을 한 화면에서 관리하세요.": "Zarządzaj stronami, bazami danych i kopiami zapasowymi w jednym miejscu.",
 }

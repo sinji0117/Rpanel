@@ -1054,6 +1054,49 @@ test('2차 메뉴: 묶음 접기·펼치기와 화면 위 위치 표시', async 
   await expect(page.getByTestId('section-bar')).toContainText('운영')
 })
 
+test('왼쪽 메뉴 접기 · 빠른 이동 · 사용자 메뉴', async ({ page }) => {
+  const backend = seededBackend()
+  await backend.install(page)
+  await page.goto('/')
+  // 접으면 아이콘만, 새로 고침해도 유지
+  await page.locator('aside').getByRole('button', { name: '메뉴' }).click()
+  await expect(page.locator('aside nav').getByText('프로젝트')).toHaveCount(0)
+  await page.reload()
+  await expect(page.locator('aside nav').getByText('프로젝트')).toHaveCount(0)
+  await page.locator('aside nav').getByRole('link', { name: '프로젝트' }).click()
+  await expect(page).toHaveURL(/\/projects$/)
+  await page.locator('aside').getByRole('button', { name: '메뉴' }).click()
+  await expect(page.locator('aside nav').getByText('프로젝트')).toBeVisible()
+  // Ctrl+K → 메뉴와 프로젝트 찾기
+  await page.keyboard.press('Control+k')
+  const search = page.getByRole('search').getByRole('combobox')
+  await expect(search).toBeFocused()
+  await search.fill('없는 이름')
+  await expect(page.getByRole('search')).toContainText('찾을 수 없습니다')
+  await search.fill('redis')
+  await search.press('Enter')
+  await expect(page).toHaveURL(/\/redis$/)
+  await search.fill('exam')
+  await page.getByRole('option', { name: /Example/ }).click()
+  await expect(page).toHaveURL(/\/projects\/1$/)
+  // 사용자 메뉴에서 로그아웃
+  await page.getByTestId('user-menu').click()
+  await page.getByRole('button', { name: '로그아웃' }).click()
+  await expect(page.getByRole('heading', { name: '로그인' })).toBeVisible()
+})
+
+test('휴대폰 화면: 메뉴 열고 이동하면 닫힘', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const backend = seededBackend()
+  await backend.install(page)
+  await page.goto('/')
+  await expect(page.locator('aside')).toBeHidden()
+  await page.getByRole('button', { name: '메뉴' }).click()
+  await menu(page).getByRole('link', { name: '사이트' }).click()
+  await expect(page).toHaveURL(/\/sites$/)
+  await expect(page.locator('aside')).toBeHidden()
+})
+
 test('알림 목록: 분류·수준으로 나눠 보기', async ({ page }) => {
   const backend = seededBackend()
   const n = (id, kind, level, title, params = {}) => ({ id, kind, level, title, params, body: null, link: null, read_at: null, created_at: new Date().toISOString() })

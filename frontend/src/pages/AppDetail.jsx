@@ -327,7 +327,7 @@ function DeploymentsTab({ app, selected, onSelect, onChanged }) {
     <div className="space-y-4">
       <div className="card max-h-[320px] overflow-auto">
         <table className="w-full text-sm" aria-label={t('배포 기록')}>
-          <thead className="border-b border-ink-700/70 text-left text-xs text-ink-400">
+          <thead className="border-b border-ink-800 text-left text-xs text-ink-400">
             <tr>
               <th className="px-5 py-3 font-medium">#</th>
               <th className="px-3 py-3 font-medium">{t('상태')}</th>
@@ -437,7 +437,7 @@ export function EnvTab({ app }) {
             {managed.map((m) => {
               const overridden = rows.some((r) => r.key === m.key)
               return (
-                <li key={m.key} className={`flex items-center gap-3 font-mono text-xs ${overridden ? 'text-ink-600 line-through' : ''}`}>
+                <li key={m.key} className={`flex items-center gap-3 font-mono text-xs ${overridden ? 'text-ink-500 line-through' : ''}`}>
                   <span className="w-2/5 truncate">{m.key}</span>
                   <span className="truncate text-ink-400">{reveal ? m.value : m.value.replace(/:\/\/([^:]*):[^@]+@/, '://$1:••••••@')}</span>
                   <span className="ml-auto shrink-0 font-sans text-[11px] text-ink-400">{m.source}</span>

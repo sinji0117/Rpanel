@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { locale } from '../i18n'
 
 /** 시간 축 라벨: 짧은 기간은 HH:MM, 긴 기간(하루 넘게)은 MM/DD HH:MM */
@@ -23,6 +23,7 @@ export function niceMax(v) {
  */
 export default function LineChart({ series, times, max, format = (v) => v, height = 190, label, legend = false }) {
   const wrap = useRef(null)
+  const fillId = useId()
   const [width, setWidth] = useState(480)
   const [hover, setHover] = useState(null)
   useEffect(() => {
@@ -67,9 +68,15 @@ export default function LineChart({ series, times, max, format = (v) => v, heigh
         onMouseMove={onMove}
         onMouseLeave={() => setHover(null)}
       >
+        <defs>
+          <linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={series[0]?.color} stopOpacity="0.28" />
+            <stop offset="100%" stopColor={series[0]?.color} stopOpacity="0" />
+          </linearGradient>
+        </defs>
         {grid.map((g) => (
           <g key={g}>
-            <line x1={pad.l} x2={pad.l + w} y1={pad.t + h - g * h} y2={pad.t + h - g * h} className="stroke-ink-700" strokeWidth="1" />
+            <line x1={pad.l} x2={pad.l + w} y1={pad.t + h - g * h} y2={pad.t + h - g * h} className="stroke-ink-800" strokeWidth="1" />
             <text x={pad.l - 8} y={pad.t + h - g * h + 3.5} textAnchor="end" className="fill-ink-400 text-[10px] tabular-nums">
               {format(g * yMax)}
             </text>
@@ -90,7 +97,10 @@ export default function LineChart({ series, times, max, format = (v) => v, heigh
           const pts = s.values.map((v, i) => (Number.isFinite(v) ? `${x(i).toFixed(1)},${y(v).toFixed(1)}` : null)).filter(Boolean)
           return (
             <g key={s.name} style={{ color: s.color }}>
-              {pts.length > 1 && <polyline points={pts.join(' ')} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />}
+              {series.length === 1 && pts.length > 1 && (
+                <polygon points={`${pts[0].split(',')[0]},${pad.t + h} ${pts.join(' ')} ${pts[pts.length - 1].split(',')[0]},${pad.t + h}`} fill={`url(#${fillId})`} />
+              )}
+              {pts.length > 1 && <polyline points={pts.join(' ')} fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />}
               {n <= 60 && s.values.map((v, i) => Number.isFinite(v) && <circle key={i} cx={x(i)} cy={y(v)} r="2.2" fill="currentColor" />)}
             </g>
           )

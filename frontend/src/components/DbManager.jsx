@@ -9,7 +9,7 @@ import { bytes } from '../lib/format'
 import { t } from '../i18n'
 
 function Cell({ v }) {
-  if (v === null || v === undefined) return <span className="text-ink-600 italic">NULL</span>
+  if (v === null || v === undefined) return <span className="text-ink-500 italic">NULL</span>
   const s = String(v)
   return <span title={s.length > 80 ? s : undefined}>{s.length > 80 ? s.slice(0, 80) + '…' : s}</span>
 }

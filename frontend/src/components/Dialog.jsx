@@ -85,22 +85,22 @@ function DialogBox({ req, onClose }) {
   const title = req.title ?? (req.kind === 'prompt' ? t('입력') : req.kind === 'alert' ? t('알림') : req.danger ? t('정말 할까요?') : t('확인'))
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 p-4 pt-[18vh] backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-[#12151c]/50 p-4 pt-[18vh] backdrop-blur-sm"
       onMouseDown={(e) => e.target === e.currentTarget && onClose(cancelValue)}
     >
       <form
         role="alertdialog"
         aria-modal="true"
         aria-label={title}
-        className="card w-full max-w-md shadow-2xl shadow-black/50"
+        className="card w-full max-w-md shadow-2xl shadow-black/20"
         onSubmit={(e) => {
           e.preventDefault()
           ok()
         }}
       >
-        <div className="flex items-center gap-2.5 border-b border-ink-700/70 px-5 py-3.5">
+        <div className="flex items-center gap-2.5 border-b border-ink-800 px-5 py-3.5">
           {req.danger && <span className="h-2 w-2 rounded-full bg-fail" aria-hidden="true" />}
-          <h2 className="font-semibold">{title}</h2>
+          <h2 className="text-base font-semibold">{title}</h2>
         </div>
         <div className="space-y-3 p-5">
           {req.message && <p className="text-sm leading-relaxed whitespace-pre-line text-ink-300">{req.message}</p>}
@@ -134,7 +134,7 @@ function DialogBox({ req, onClose }) {
             </div>
           )}
         </div>
-        <div className="flex justify-end gap-2 border-t border-ink-700/70 px-5 py-3">
+        <div className="flex justify-end gap-2 border-t border-ink-800 px-5 py-3">
           {req.kind !== 'alert' && (
             <button type="button" className="btn-ghost" onClick={() => onClose(cancelValue)}>
               {req.cancelText ?? t('취소')}

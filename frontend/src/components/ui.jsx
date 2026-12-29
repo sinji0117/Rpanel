@@ -20,7 +20,7 @@ export function StatusBadge({ status, deployment = false }) {
   const key = deployment && status === 'running' ? 'running_deploy' : status
   const s = STATUS[key] || { label: status, cls: 'text-ink-300 border-ink-600', dot: 'bg-ink-400' }
   return (
-    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium ${s.cls}`}>
+    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${s.cls}`}>
       <span className={`h-1.5 w-1.5 rounded-full ${s.dot}`} />
       {t(s.label)}
     </span>
@@ -36,15 +36,31 @@ export function Spinner({ className = '' }) {
   return <span className={`inline-block h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent ${className}`} aria-label={t('로딩 중')} />
 }
 
+/** Rpanel 로고 그림 */
+export function LogoMark({ className = 'h-8 w-8' }) {
+  return (
+    <svg viewBox="0 0 32 32" className={`shrink-0 ${className}`} aria-hidden="true">
+      <rect width="32" height="32" rx="9" className="fill-brand" />
+      <path d="M9 23V9h7.5a4.5 4.5 0 0 1 0 9H13l7 5" fill="none" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+/** 24x24 선 아이콘 (d: path) */
+export function Icon({ d, className = 'h-[18px] w-[18px]' }) {
+  return (
+    <svg viewBox="0 0 24 24" className={`shrink-0 ${className}`} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={d} />
+    </svg>
+  )
+}
+
 /** 로고 둘레를 도는 링 — 첫 화면(전체) 로딩용 */
 function LoadingMark() {
   return (
     <span className="relative flex h-16 w-16 items-center justify-center" aria-hidden="true">
       <span className="absolute inset-0 animate-spin rounded-full border-[3px] border-ink-700 border-t-signal" />
-      <svg viewBox="0 0 32 32" className="h-8 w-8">
-        <rect width="32" height="32" rx="7" fill="#141922" stroke="#252d39" />
-        <path d="M9 23V9h7.5a4.5 4.5 0 0 1 0 9H13l7 5" fill="none" stroke="#34d399" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
+      <LogoMark />
     </span>
   )
 }
@@ -132,7 +148,7 @@ export function HelpTip({ children, label, align = 'right' }) {
       {open && (
         <span
           role="tooltip"
-          className={`absolute top-full z-30 mt-2 w-72 max-w-[80vw] rounded-lg border border-ink-700 bg-ink-900 p-3 text-left text-sm leading-relaxed font-normal text-ink-300 shadow-xl shadow-black/30 ${pos}`}
+          className={`absolute top-full z-30 mt-2 w-72 max-w-[80vw] rounded-lg border border-ink-700 bg-ink-900 p-3 text-left text-sm leading-relaxed font-normal text-ink-300 shadow-xl shadow-black/10 ${pos}`}
         >
           {children}
         </span>
@@ -145,7 +161,7 @@ export function PageHeader({ title, subtitle, help, actions, children }) {
   return (
     <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
       <div className="min-w-0">
-        <h1 className="truncate text-xl font-semibold tracking-tight">{title}</h1>
+        <h1 className="truncate text-2xl font-bold tracking-tight">{title}</h1>
         {subtitle && <p className="mt-1 text-sm text-ink-400">{subtitle}</p>}
         {children}
       </div>
@@ -205,11 +221,11 @@ export function Modal({ open, title, onClose, children, wide = false }) {
   }, [open])
   if (!open) return null
   return (
-    <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-black/60 p-4 pt-[8vh] backdrop-blur-sm">
-      <div ref={ref} role="dialog" aria-modal="true" aria-label={title} className={`card w-full ${wide ? 'max-w-2xl' : 'max-w-md'} shadow-2xl shadow-black/50`}>
-        <div className="flex items-center justify-between border-b border-ink-700/70 px-5 py-3.5">
-          <h2 className="font-semibold">{title}</h2>
-          <button className="text-ink-400 hover:text-ink-100" onClick={onClose} aria-label={t('닫기')}>
+    <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-[#12151c]/50 p-4 pt-[8vh] backdrop-blur-sm">
+      <div ref={ref} role="dialog" aria-modal="true" aria-label={title} className={`card w-full ${wide ? 'max-w-2xl' : 'max-w-md'} shadow-2xl shadow-black/20`}>
+        <div className="flex items-center justify-between border-b border-ink-800 px-5 py-3.5">
+          <h2 className="text-base font-semibold">{title}</h2>
+          <button className="icon-btn -mr-2 h-8 w-8" onClick={onClose} aria-label={t('닫기')}>
             ✕
           </button>
         </div>
@@ -225,7 +241,7 @@ export function Modal({ open, title, onClose, children, wide = false }) {
 export function CardHeader({ title, help, className = '', children }) {
   return (
     <div className={`flex flex-wrap items-center justify-between gap-3 ${className}`}>
-      <h3 className="font-medium">{title}</h3>
+      <h3 className="text-base font-semibold">{title}</h3>
       {(help || children) && (
         <div className="flex items-center gap-2">
           <HelpTip label={typeof title === 'string' ? t('{title} 도움말', { title }) : undefined}>{help}</HelpTip>
@@ -240,7 +256,7 @@ export function Section({ title, desc, actions, children }) {
   return (
     <section className="card p-5">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <h3 className="font-medium">{title}</h3>
+        <h3 className="text-base font-semibold">{title}</h3>
         {(actions || desc) && (
           <div className="flex items-center gap-2">
             <HelpTip label={typeof title === 'string' ? t('{title} 도움말', { title }) : undefined}>{desc}</HelpTip>
@@ -306,8 +322,8 @@ export function Tabs({ tabs, active, onChange }) {
           role="tab"
           aria-selected={active === t.id}
           onClick={() => onChange(t.id)}
-          className={`shrink-0 border-b-2 px-3.5 py-2.5 text-sm whitespace-nowrap transition ${
-            active === t.id ? 'border-signal text-ink-100' : 'border-transparent text-ink-400 hover:text-ink-100'
+          className={`shrink-0 border-b-2 px-3.5 py-2.5 text-sm font-medium whitespace-nowrap transition ${
+            active === t.id ? 'border-signal text-signal' : 'border-transparent text-ink-400 hover:text-ink-100'
           }`}
         >
           {t.label}
@@ -322,11 +338,11 @@ export function Meter({ value, label, detail }) {
   const color = v >= 90 ? 'bg-fail' : v >= 70 ? 'bg-warn' : 'bg-signal'
   return (
     <div>
-      <div className="mb-1.5 flex items-baseline justify-between text-xs">
+      <div className="mb-1.5 flex items-baseline justify-between text-sm">
         <span className="text-ink-300">{label}</span>
         <span className="font-mono text-ink-100">{detail ?? `${v}%`}</span>
       </div>
-      <div className="h-1.5 overflow-hidden rounded-full bg-ink-800" role="meter" aria-label={label} aria-valuenow={v} aria-valuemin={0} aria-valuemax={100}>
+      <div className="h-2 overflow-hidden rounded-full bg-ink-800" role="meter" aria-label={label} aria-valuenow={v} aria-valuemin={0} aria-valuemax={100}>
         <div className={`h-full rounded-full ${color} transition-[width] duration-500`} style={{ width: `${v}%` }} />
       </div>
     </div>

@@ -1,23 +1,35 @@
 @import 'tailwindcss';
 
 @theme {
-  --font-sans: 'Pretendard', 'Apple SD Gothic Neo', 'Noto Sans KR', ui-sans-serif, system-ui, sans-serif;
+  --font-sans: 'Plus Jakarta Sans Variable', 'Pretendard', 'Apple SD Gothic Neo', 'Noto Sans KR', ui-sans-serif, system-ui, sans-serif;
   --font-mono: ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace;
 
-  --color-ink-950: #0a0d12;
-  --color-ink-900: #0f1319;
-  --color-ink-850: #141922;
-  --color-ink-800: #1a2029;
-  --color-ink-700: #252d39;
-  --color-ink-600: #364152;
-  --color-ink-400: #7d889b;
-  --color-ink-300: #a7b0bf;
-  --color-ink-100: #e4e8ee;
+  /* 모서리: 버튼·입력칸(lg) 12px, 카드(xl) 16px */
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
+  --radius-2xl: 1.25rem;
 
-  --color-signal: #34d399;
-  --color-signal-dim: #10b98126;
+  /* ink: 950 = 바탕, 900 = 카드·메뉴, 100 = 글자 (낮 테마에서는 같은 이름이 밝은 값으로 바뀜) */
+  --color-ink-950: #12151c;
+  --color-ink-900: #1a1f29;
+  --color-ink-850: #202632;
+  --color-ink-800: #282f3d;
+  --color-ink-700: #333b4c;
+  --color-ink-600: #515c76;
+  --color-ink-500: #7c89a3;
+  --color-ink-400: #929eb6;
+  --color-ink-300: #b0b8c9;
+  --color-ink-200: #d5d9e2;
+  --color-ink-100: #eceef2;
+
+  /* brand: 흰 글자를 얹는 채움색 (두 테마 공통), signal: 글자·점·선에 쓰는 강조색 */
+  --color-brand: #057d66;
+  --color-brand-strong: #05695a;
+  --color-signal: #34d3aa;
+  --color-signal-dim: #12b89233;
   --color-warn: #fbbf24;
-  --color-fail: #f87171;
+  --color-fail: #fb7185;
 
   /* 로딩 화면: 0.15초 안에 끝나는 로딩은 아예 보이지 않게 살짝 늦게 나타남 */
   --animate-fade-in: rp-fade-in 0.25s ease-out 0.15s both;
@@ -33,31 +45,40 @@
 
 /* 낮(라이트) 테마 — 같은 이름의 색을 밝은 값으로 바꿔서 모든 화면에 적용 */
 :root[data-theme='light'] {
-  --color-ink-950: #f4f6f9;
+  --color-ink-950: #f6f7f9;
   --color-ink-900: #ffffff;
-  --color-ink-850: #eef1f5;
-  --color-ink-800: #e3e7ed;
-  --color-ink-700: #d2d8e1;
-  --color-ink-600: #a6b0be;
-  --color-ink-400: #5a6474;
-  --color-ink-300: #3b4453;
-  --color-ink-100: #111827;
+  --color-ink-850: #f3f5f8;
+  --color-ink-800: #eceef2;
+  --color-ink-700: #d9dde6;
+  --color-ink-600: #b0b8c9;
+  --color-ink-500: #6b7894;
+  --color-ink-400: #5f6b86;
+  --color-ink-300: #424b60;
+  --color-ink-200: #252b38;
+  --color-ink-100: #1a1f29;
 
-  --color-signal: #059669;
-  --color-signal-dim: #05966924;
+  --color-signal: #057d66;
+  --color-signal-dim: #05796424;
   --color-warn: #b45309;
-  --color-fail: #dc2626;
+  --color-fail: #be123c;
 }
 :root[data-theme='light'] .text-red-200,
 :root[data-theme='light'] .text-red-300 {
   color: #b91c1c;
 }
-:root[data-theme='light'] .text-amber-200 {
+:root[data-theme='light'] .text-amber-200,
+:root[data-theme='light'] .text-amber-300,
+:root[data-theme='light'] .text-amber-400 {
   color: #92400e;
 }
 :root[data-theme='light'] .text-sky-200,
-:root[data-theme='light'] .text-sky-300 {
+:root[data-theme='light'] .text-sky-300,
+:root[data-theme='light'] .text-sky-400 {
   color: #0369a1;
+}
+:root[data-theme='light'] .text-purple-300,
+:root[data-theme='light'] .text-purple-400 {
+  color: #6d28d9;
 }
 :root[data-theme='light'] .text-emerald-200 {
   color: #047857;
@@ -80,36 +101,54 @@
     outline: 2px solid var(--color-signal);
     outline-offset: 2px;
   }
+  thead.border-b {
+    background: color-mix(in srgb, var(--color-ink-850) 70%, transparent);
+  }
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.01em;
+  }
 }
 
 @utility card {
-  @apply rounded-xl border border-ink-700/70 bg-ink-900;
+  @apply rounded-xl border border-ink-800 bg-ink-900 shadow-[0_1px_2px_rgba(16,24,40,0.04)];
 }
 
 @utility input {
-  @apply w-full rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-sm text-ink-100 placeholder:text-ink-600 focus:border-signal/60 focus:outline-none;
+  @apply w-full rounded-lg border border-ink-700 bg-ink-900 px-3.5 py-2.5 text-sm text-ink-100 transition placeholder:text-ink-500 focus:border-signal focus:ring-4 focus:ring-signal/15 focus:outline-none;
 }
 
 @utility label {
-  @apply mb-1.5 block text-xs font-medium tracking-wide text-ink-300;
+  @apply mb-1.5 block text-sm font-medium text-ink-200;
 }
 
 @utility btn {
-  @apply inline-flex shrink-0 items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium whitespace-nowrap transition disabled:cursor-not-allowed disabled:opacity-50;
+  @apply inline-flex shrink-0 items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold whitespace-nowrap transition disabled:cursor-not-allowed disabled:opacity-50;
 }
 
 @utility btn-primary {
-  @apply btn bg-signal text-ink-950 hover:brightness-110;
+  @apply btn bg-brand text-white shadow-sm shadow-brand/25 hover:bg-brand-strong;
 }
 
 @utility btn-ghost {
-  @apply btn border border-ink-700 text-ink-100 hover:border-ink-600 hover:bg-ink-800;
+  @apply btn border border-ink-700 bg-ink-900 text-ink-200 hover:border-ink-600 hover:bg-ink-850 hover:text-ink-100;
 }
 
 @utility btn-danger {
   @apply btn border border-fail/40 text-fail hover:bg-fail/10;
 }
 
+/* 테두리 없는 아이콘 버튼 (위쪽 막대) */
+@utility icon-btn {
+  @apply relative inline-grid h-10 w-10 shrink-0 place-items-center rounded-lg text-ink-400 transition hover:bg-ink-800 hover:text-ink-100;
+}
+
+/* 펼쳐지는 메뉴 줄 */
+@utility menu-item {
+  @apply flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium text-ink-300 transition hover:bg-ink-850 hover:text-ink-100;
+}
+
 @utility kbd {
-  @apply rounded border border-ink-700 bg-ink-850 px-1.5 py-0.5 font-mono text-[11px] text-ink-300;
+  @apply rounded-md border border-ink-700 bg-ink-850 px-1.5 py-0.5 font-mono text-[11px] text-ink-300;
 }

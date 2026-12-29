@@ -394,7 +394,7 @@ export function BackupTable({ rows, loading, onChanged, showApp = false }) {
   return (
     <div className="card overflow-x-auto">
       <table className="w-full text-sm">
-        <thead className="border-b border-ink-700/70 text-left text-xs text-ink-400">
+        <thead className="border-b border-ink-800 text-left text-xs text-ink-400">
           <tr>
             {showApp && <th className="px-5 py-3 font-medium">{t('앱')}</th>}
             <th className="px-5 py-3 font-medium">{t('대상')}</th>

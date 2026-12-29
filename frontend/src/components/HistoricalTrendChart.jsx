@@ -31,9 +31,9 @@ function CustomTooltip({ active, payload, label }) {
         <p className="font-mono text-xs text-ink-400 mb-2">{label}</p>
         <div className="space-y-1 text-xs">
           <div className="flex items-center gap-2">
-            <span className="h-2 w-2 rounded-full bg-sky-400" />
+            <span className="h-2 w-2 rounded-full bg-signal" />
             <span className="text-ink-300">CPU:</span>
-            <span className={`font-mono font-bold tabular-nums ${cpuVal >= 90 ? 'text-fail' : 'text-sky-300'}`}>
+            <span className={`font-mono font-bold tabular-nums ${cpuVal >= 90 ? 'text-fail' : 'text-signal'}`}>
               {cpuVal}%
             </span>
             {cpuVal >= 90 && <span className="rounded bg-fail/20 px-1 text-[10px] text-fail">CRITICAL</span>}
@@ -96,15 +96,15 @@ export default function HistoricalTrendChart({ autoRefresh = true }) {
   return (
     <section className="card overflow-hidden" aria-label={t('자원 사용 추이')}>
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink-700/70 bg-ink-950/40 px-5 py-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink-800 px-5 py-3.5">
         <div className="flex items-center gap-3">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-sky-500/30 bg-sky-500/10 text-sky-400">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-signal/30 bg-signal/10 text-signal">
             <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2">
               <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
             </svg>
           </div>
           <div>
-            <h2 className="text-sm font-semibold tracking-tight text-ink-100">
+            <h2 className="text-base font-semibold text-ink-100">
               {t('자원 사용 추이')}
             </h2>
             <p className="text-xs text-ink-400">
@@ -138,13 +138,13 @@ export default function HistoricalTrendChart({ autoRefresh = true }) {
       <div className="grid grid-cols-2 gap-4 border-b border-ink-800/80 bg-ink-950/20 px-5 py-3 sm:grid-cols-4">
         <div>
           <span className="text-[11px] text-ink-400">{t('기간 평균 CPU')}</span>
-          <p className="mt-0.5 font-mono text-base font-bold text-sky-400 tabular-nums">
+          <p className="mt-0.5 font-mono text-base font-bold text-signal tabular-nums">
             {stats.avgCpu}%
           </p>
         </div>
         <div>
           <span className="text-[11px] text-ink-400">{t('기간 최고 CPU')}</span>
-          <p className={`mt-0.5 font-mono text-base font-bold tabular-nums ${Number(stats.maxCpu) >= 90 ? 'text-fail' : 'text-sky-300'}`}>
+          <p className={`mt-0.5 font-mono text-base font-bold tabular-nums ${Number(stats.maxCpu) >= 90 ? 'text-fail' : 'text-signal'}`}>
             {stats.maxCpu}%
           </p>
         </div>
@@ -211,10 +211,10 @@ export default function HistoricalTrendChart({ autoRefresh = true }) {
                 type="monotone"
                 dataKey="cpu"
                 name="cpu"
-                stroke="#38bdf8"
+                stroke="var(--color-signal)"
                 strokeWidth={2.5}
                 dot={false}
-                activeDot={{ r: 5, fill: '#38bdf8', stroke: '#0369a1', strokeWidth: 2 }}
+                activeDot={{ r: 5, fill: 'var(--color-signal)', stroke: 'var(--color-ink-900)', strokeWidth: 2 }}
                 isAnimationActive={false}
               />
               {/* RAM Usage Trend Line */}
@@ -225,7 +225,7 @@ export default function HistoricalTrendChart({ autoRefresh = true }) {
                 stroke="#a78bfa"
                 strokeWidth={2.5}
                 dot={false}
-                activeDot={{ r: 5, fill: '#a78bfa', stroke: '#6d28d9', strokeWidth: 2 }}
+                activeDot={{ r: 5, fill: '#a78bfa', stroke: 'var(--color-ink-900)', strokeWidth: 2 }}
                 isAnimationActive={false}
               />
             </LineChart>

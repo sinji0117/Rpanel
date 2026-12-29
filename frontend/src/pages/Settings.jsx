@@ -8,7 +8,7 @@ import { LangGrid } from '../components/LangPicker'
 import { del, get, post, put } from '../lib/api'
 import { useFetch } from '../lib/useFetch'
 import { confirmDialog } from '../components/Dialog'
-import { getTheme, setTheme } from '../lib/prefs'
+import { setTheme, useTheme } from '../lib/prefs'
 import { StorageSettings } from './StorageSettings'
 import { EdgeHttps } from './EdgeHttpsSettings'
 import { RealIpSection } from './SecurityProtect'
@@ -200,7 +200,7 @@ export default function Settings() {
   const { user, logout } = useAuth()
   const toast = useToast()
   useLang()
-  const [theme, setThemeState] = useState(getTheme())
+  const { theme } = useTheme()
   const [cur, setCur] = useState('')
   const [next, setNext] = useState('')
   const [error, setError] = useState(null)
@@ -218,10 +218,7 @@ export default function Settings() {
                 name={t('테마')}
                 value={theme}
                 options={THEMES.map((o) => ({ ...o, label: t(o.label), desc: t(o.desc) }))}
-                onChange={(id) => {
-                  setTheme(id)
-                  setThemeState(id)
-                }}
+                onChange={setTheme}
               />
             </div>
             <div>

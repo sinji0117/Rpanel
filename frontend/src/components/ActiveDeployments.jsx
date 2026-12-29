@@ -8,7 +8,7 @@ import { CancelDeployButton } from './DeploymentLog'
 import { StatusBadge } from './ui'
 
 /**
- * 왼쪽 메뉴 위 '진행 중인 배포' 표시 — 모든 앱의 대기·실행 중 배포를 한곳에서 확인하고 중지
+ * 위쪽 막대의 '진행 중인 배포' 표시 — 모든 앱의 대기·실행 중 배포를 한곳에서 확인하고 중지
  * (앱 화면을 떠나거나, 삭제하려다 막혔을 때도 여기서 상태를 볼 수 있음)
  */
 export default function ActiveDeployments() {
@@ -49,7 +49,7 @@ export default function ActiveDeployments() {
   return (
     <div ref={ref} className="relative">
       <button
-        className={`relative inline-flex h-8 w-8 items-center justify-center rounded-lg hover:bg-ink-850 ${n ? 'text-sky-300' : 'text-ink-400 hover:text-ink-100'}`}
+        className={`icon-btn ${n ? 'text-sky-300' : ''}`}
         aria-label={n ? t('진행 중인 배포 {n}개', { n }) : t('진행 중인 배포')}
         title={n ? t('진행 중인 배포 {n}개', { n }) : t('진행 중인 배포')}
         aria-expanded={open}
@@ -65,7 +65,7 @@ export default function ActiveDeployments() {
         {n > 0 && (
           <span
             data-testid="active-deploy-count"
-            className="absolute -top-0.5 -right-0.5 min-w-4 rounded-full bg-sky-500 px-1 text-center text-[10px] leading-4 font-semibold text-white"
+            className="absolute top-1 right-1 min-w-4 rounded-full bg-sky-500 px-1 text-center text-[10px] leading-4 font-semibold text-white"
           >
             {n > 99 ? '99+' : n}
           </span>
@@ -75,9 +75,9 @@ export default function ActiveDeployments() {
         <div
           role="dialog"
           aria-label={t('진행 중인 배포')}
-          className="absolute top-full right-0 z-40 mt-2 w-80 max-w-[90vw] rounded-xl border border-ink-700 bg-ink-900 shadow-2xl shadow-black/40 md:right-auto md:left-0"
+          className="fixed inset-x-3 top-16 z-40 rounded-xl border border-ink-800 bg-ink-900 shadow-xl shadow-black/15 sm:absolute sm:inset-x-auto sm:top-full sm:right-0 sm:mt-2 sm:w-80"
         >
-          <div className="border-b border-ink-700/70 px-4 py-2.5">
+          <div className="border-b border-ink-800 px-4 py-2.5">
             <p className="text-sm font-medium">{t('진행 중인 배포')}</p>
           </div>
           <ul className="max-h-96 divide-y divide-ink-800 overflow-auto">
@@ -95,7 +95,7 @@ export default function ActiveDeployments() {
             ))}
             {list.data && !n && <li className="px-4 py-8 text-center text-sm text-ink-400">{t('진행 중인 배포가 없습니다')}</li>}
           </ul>
-          <div className="border-t border-ink-700/70 px-4 py-2 text-xs">
+          <div className="border-t border-ink-800 px-4 py-2 text-xs">
             <Link to="/logs?tab=deployments" className="text-ink-300 hover:text-ink-100" onClick={() => setOpen(false)}>
               {t('모든 배포 기록')}
             </Link>

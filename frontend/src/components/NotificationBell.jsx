@@ -22,7 +22,7 @@ export function notificationsChanged() {
   window.dispatchEvent(new Event('rpanel:notifications'))
 }
 
-/** 왼쪽 메뉴 위 종 아이콘: 안 읽은 개수 + 최근 알림 */
+/** 위쪽 막대의 종 아이콘: 안 읽은 개수 + 최근 알림 */
 export default function NotificationBell() {
   const nav = useNavigate()
   const list = useFetch(() => get('/notifications?limit=8'), [])
@@ -61,7 +61,7 @@ export default function NotificationBell() {
   return (
     <div ref={ref} className="relative">
       <button
-        className="relative inline-flex h-8 w-8 items-center justify-center rounded-lg text-ink-400 hover:bg-ink-850 hover:text-ink-100"
+        className="icon-btn"
         aria-label={unread ? t('알림 {n}개 안 읽음', { n: unread }) : t('알림')}
         aria-expanded={open}
         onClick={() => {
@@ -75,7 +75,7 @@ export default function NotificationBell() {
         {unread > 0 && (
           <span
             data-testid="notification-count"
-            className="absolute -top-0.5 -right-0.5 min-w-4 rounded-full bg-fail px-1 text-center text-[10px] leading-4 font-semibold text-white"
+            className="absolute top-1 right-1 min-w-4 rounded-full bg-fail px-1 text-center text-[10px] leading-4 font-semibold text-white"
           >
             {unread > 99 ? '99+' : unread}
           </span>
@@ -85,9 +85,9 @@ export default function NotificationBell() {
         <div
           role="dialog"
           aria-label={t('알림')}
-          className="absolute top-full left-0 z-40 mt-2 w-80 max-w-[90vw] rounded-xl border border-ink-700 bg-ink-900 shadow-2xl shadow-black/40"
+          className="fixed inset-x-3 top-16 z-40 rounded-xl border border-ink-800 bg-ink-900 shadow-xl shadow-black/15 sm:absolute sm:inset-x-auto sm:top-full sm:right-0 sm:mt-2 sm:w-80"
         >
-          <div className="flex items-center justify-between border-b border-ink-700/70 px-4 py-2.5">
+          <div className="flex items-center justify-between border-b border-ink-800 px-4 py-2.5">
             <p className="text-sm font-medium">{t('알림')}</p>
             {unread > 0 && (
               <button className="text-xs text-ink-400 hover:text-ink-100" onClick={readAll}>
@@ -114,14 +114,14 @@ export default function NotificationBell() {
                   <span className="min-w-0 flex-1">
                     <span className="block text-sm">{notificationTitle(n)}</span>
                     {n.body && <span className="mt-0.5 block truncate text-xs text-ink-400">{n.body}</span>}
-                    <span className="mt-0.5 block text-[11px] text-ink-600">{ago(n.created_at)}</span>
+                    <span className="mt-0.5 block text-[11px] text-ink-500">{ago(n.created_at)}</span>
                   </span>
                 </button>
               </li>
             ))}
             {list.data && !list.data.items.length && <li className="px-4 py-8 text-center text-sm text-ink-400">{t('알림이 없습니다')}</li>}
           </ul>
-          <div className="flex items-center justify-between border-t border-ink-700/70 px-4 py-2 text-xs">
+          <div className="flex items-center justify-between border-t border-ink-800 px-4 py-2 text-xs">
             <Link to="/notifications" className="text-ink-300 hover:text-ink-100" onClick={() => setOpen(false)}>
               {t('모두 보기')}
             </Link>

@@ -127,26 +127,26 @@ export default function SystemResourceMonitor({ latest, history = [], host, conn
   const getStatusColor = (pct) => {
     if (pct >= THRESHOLD) return '#ef4444' // vivid crimson red alert
     if (pct >= 75) return '#fbbf24' // amber warning
-    return '#34d399' // emerald normal
+    return 'var(--color-signal)' // normal
   }
 
   const getStatusBadge = (pct) => {
     if (pct >= THRESHOLD) {
       return (
-        <span className="rounded border border-fail bg-fail/20 px-2 py-0.5 text-[11px] font-bold text-fail shadow-sm animate-pulse">
+        <span className="rounded-full border border-fail bg-fail/20 px-2 py-0.5 text-[11px] font-bold text-fail shadow-sm animate-pulse">
           {t('위험 (90% 초과)')}
         </span>
       )
     }
     if (pct >= 75) {
       return (
-        <span className="rounded border border-warn/40 bg-warn/10 px-2 py-0.5 text-[11px] font-medium text-warn">
+        <span className="rounded-full border border-warn/40 bg-warn/10 px-2 py-0.5 text-[11px] font-medium text-warn">
           {t('경고 (75% 이상)')}
         </span>
       )
     }
     return (
-      <span className="rounded border border-signal/40 bg-signal/10 px-2 py-0.5 text-[11px] font-medium text-signal">
+      <span className="rounded-full border border-signal/40 bg-signal/10 px-2 py-0.5 text-[11px] font-medium text-signal">
         {t('정상')}
       </span>
     )
@@ -171,7 +171,7 @@ export default function SystemResourceMonitor({ latest, history = [], host, conn
         className={`flex flex-wrap items-center justify-between gap-3 border-b px-5 py-3.5 transition-colors ${
           hasThresholdAlert
             ? 'border-fail/50 bg-fail/10'
-            : 'border-ink-700/70 bg-ink-950/40'
+            : 'border-ink-800'
         }`}
       >
         <div className="flex items-center gap-3">
@@ -193,7 +193,7 @@ export default function SystemResourceMonitor({ latest, history = [], host, conn
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-sm font-semibold tracking-tight text-ink-100">
+              <h2 className="text-base font-semibold text-ink-100">
                 {t('시스템 자원 실시간 모니터링')}
               </h2>
               {hasThresholdAlert && (
@@ -306,7 +306,7 @@ export default function SystemResourceMonitor({ latest, history = [], host, conn
               <button
                 type="button"
                 onClick={onToggleAutoRefresh}
-                className="rounded border border-warn/40 bg-warn/20 px-2 py-0.5 font-medium text-warn hover:bg-warn/30 transition"
+                className="rounded-full border border-warn/40 bg-warn/20 px-2 py-0.5 font-medium text-warn hover:bg-warn/30 transition"
               >
                 {t('재개')}
               </button>
@@ -321,7 +321,7 @@ export default function SystemResourceMonitor({ latest, history = [], host, conn
               className={`rounded-xl border p-4 transition-all duration-300 ${
                 isCpuExceeded
                   ? 'border-fail bg-fail/10 ring-2 ring-fail/40 shadow-lg shadow-fail/20'
-                  : 'border-ink-700/70 bg-ink-950/30 hover:border-ink-600'
+                  : 'border-ink-800 hover:border-ink-600'
               }`}
             >
               <div className="flex items-center justify-between">
@@ -354,7 +354,7 @@ export default function SystemResourceMonitor({ latest, history = [], host, conn
               className={`rounded-xl border p-4 transition-all duration-300 ${
                 isMemExceeded
                   ? 'border-fail bg-fail/10 ring-2 ring-fail/40 shadow-lg shadow-fail/20'
-                  : 'border-ink-700/70 bg-ink-950/30 hover:border-ink-600'
+                  : 'border-ink-800 hover:border-ink-600'
               }`}
             >
               <div className="flex items-center justify-between">
@@ -385,7 +385,7 @@ export default function SystemResourceMonitor({ latest, history = [], host, conn
             </div>
 
             {/* 3. Disk Space */}
-            <div className="rounded-xl border border-ink-700/70 bg-ink-950/30 p-4 transition hover:border-ink-600">
+            <div className="rounded-xl border border-ink-800 p-4 transition hover:border-ink-600">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-ink-400">{t('디스크 사용률')}</span>
                 {getStatusBadge(diskPercent)}
@@ -410,13 +410,13 @@ export default function SystemResourceMonitor({ latest, history = [], host, conn
               className={`rounded-xl border p-4 transition-all duration-300 ${
                 hasThresholdAlert
                   ? 'border-fail/50 bg-fail/5'
-                  : 'border-ink-700/70 bg-ink-950/30 hover:border-ink-600'
+                  : 'border-ink-800 hover:border-ink-600'
               }`}
             >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-ink-400">{t('시스템 부하')}</span>
                 <span
-                  className={`rounded border px-2 py-0.5 text-[11px] font-medium ${
+                  className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${
                     hasThresholdAlert
                       ? 'border-fail/40 bg-fail/10 text-fail'
                       : 'border-signal/40 bg-signal/10 text-signal'
@@ -482,7 +482,7 @@ export default function SystemResourceMonitor({ latest, history = [], host, conn
                     className={`rounded-lg border p-3 transition ${
                       isCoreAlert
                         ? 'border-fail bg-fail/10 ring-1 ring-fail/40'
-                        : 'border-ink-700/70 bg-ink-950/40'
+                        : 'border-ink-800 bg-ink-950/40'
                     }`}
                   >
                     <div className="flex items-center justify-between text-xs">
@@ -514,7 +514,7 @@ export default function SystemResourceMonitor({ latest, history = [], host, conn
           <div className="grid gap-4 sm:grid-cols-2">
             <div
               className={`rounded-lg border p-4 transition ${
-                isCpuExceeded ? 'border-fail/60 bg-fail/5' : 'border-ink-700/70 bg-ink-950/40'
+                isCpuExceeded ? 'border-fail/60 bg-fail/5' : 'border-ink-800 bg-ink-950/40'
               }`}
             >
               <div className="flex items-center justify-between">
@@ -531,7 +531,7 @@ export default function SystemResourceMonitor({ latest, history = [], host, conn
             </div>
             <div
               className={`rounded-lg border p-4 transition ${
-                isMemExceeded ? 'border-fail/60 bg-fail/5' : 'border-ink-700/70 bg-ink-950/40'
+                isMemExceeded ? 'border-fail/60 bg-fail/5' : 'border-ink-800 bg-ink-950/40'
               }`}
             >
               <div className="flex items-center justify-between">

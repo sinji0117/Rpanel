@@ -125,14 +125,14 @@ export function FileManager({ app }) {
         doUpload(e.dataTransfer.files)
       }}
     >
-      <div className="flex flex-wrap items-center gap-2 border-b border-ink-700/70 px-4 py-3">
+      <div className="flex flex-wrap items-center gap-2 border-b border-ink-800 px-4 py-3">
         <nav className="flex min-w-0 flex-1 flex-wrap items-center gap-1 font-mono text-xs" aria-label={t('경로')}>
           <button className="text-ink-400 hover:text-ink-100" onClick={() => load('')}>
             ~{app.site_user}
           </button>
           {crumbs.map((c, i) => (
             <span key={i} className="flex items-center gap-1">
-              <span className="text-ink-600">/</span>
+              <span className="text-ink-500">/</span>
               <button className="hover:text-signal" onClick={() => load(crumbs.slice(0, i + 1).join('/'))}>
                 {c}
               </button>
@@ -165,7 +165,7 @@ export function FileManager({ app }) {
       </div>
 
       {uploads.length > 0 && (
-        <ul className="space-y-1 border-b border-ink-700/70 px-4 py-2 text-xs">
+        <ul className="space-y-1 border-b border-ink-800 px-4 py-2 text-xs">
           {uploads.map((u, i) => (
             <li key={i} className="flex items-center gap-3">
               <span className="w-48 truncate font-mono">{u.name}</span>
@@ -225,7 +225,7 @@ export function FileManager({ app }) {
                               TEXT_EXT.test(e.name) || e.size < 64 * 1024 ? openEditor(path) : download(`/apps/${app.id}/files/download?path=${encodeURIComponent(path)}`, e.name)
                             }
                           >
-                            <span className="text-ink-600">{e.kind === 'link' ? '↪' : '·'}</span> {e.name}
+                            <span className="text-ink-500">{e.kind === 'link' ? '↪' : '·'}</span> {e.name}
                           </button>
                         )}
                       </td>
@@ -294,7 +294,7 @@ export function FileManager({ app }) {
           </div>
         )
       )}
-      <p className="border-t border-ink-700/70 px-4 py-2 text-xs text-ink-400">
+      <p className="border-t border-ink-800 px-4 py-2 text-xs text-ink-400">
         {tx('파일은 사이트 유저 {user} 권한으로 다뤄집니다. 큰 사이트는 zip 으로 올린 뒤 “풀기”를 쓰거나 SFTP 를 쓰세요.', {
           user: <span className="font-mono">{app.site_user}</span>,
         })}

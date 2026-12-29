@@ -160,7 +160,7 @@ export function LangPicker({ up = true, right = false, className = '' }) {
         aria-label={`${t('언어')}: ${cur.label}`}
         data-testid="lang-picker"
         onClick={() => setOpen((v) => !v)}
-        className="flex items-center gap-1.5 rounded-lg border border-ink-700 bg-ink-900 px-2 py-0.5 text-xs text-ink-300 hover:border-ink-600 hover:text-ink-100"
+        className="flex items-center gap-1.5 h-9 rounded-lg border border-ink-700 bg-ink-900 px-2.5 text-xs font-medium text-ink-300 transition hover:border-ink-600 hover:text-ink-100"
       >
         <Flag id={cur.id} />
         <span className="max-w-28 truncate">{cur.label}</span>
